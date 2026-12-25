@@ -1,1 +1,86 @@
 @import "tailwindcss";
+
+/* ============================================================================
+ * SeqClone Editorial Design System
+ * Harmonized with FigMOL Studio: Archival Laboratory Porcelain
+ * 100% local-first (zero external font/CDN fetches), publication-grade clarity.
+ * ============================================================================ */
+
+:root {
+  --sc-bg-app: #F6F5F0;
+  --sc-bg-chrome: rgba(251, 250, 247, 0.92);
+  --sc-bg-surface: #FFFFFF;
+  --sc-bg-subtle: #F1EFE9;
+  --sc-bg-hover: rgba(20, 21, 24, 0.045);
+
+  --sc-border-hairline: rgba(20, 21, 24, 0.095);
+  --sc-border-strong: rgba(20, 21, 24, 0.17);
+
+  --sc-ink-primary: #141518;
+  --sc-ink-secondary: #4B4F58;
+  --sc-ink-muted: #767A86;
+
+  /* Authoritative Scientific Accents (matched to FigMOL Studio) */
+  --sc-accent: #0B6BCB;
+  --sc-accent-hover: #0958A8;
+  --sc-espript-red: #C81E1E;
+  --sc-ok: #0B7A56;
+  --sc-warn: #A65209;
+  --sc-danger: #C21E43;
+  --sc-cdr: #6638CC;
+
+  --sc-shadow-card: 0 1px 2px rgba(20, 21, 24, 0.045), 0 0 0 1px rgba(20, 21, 24, 0.05);
+  --sc-shadow-float: 0 4px 16px -4px rgba(20, 21, 24, 0.08), 0 1px 2px rgba(20, 21, 24, 0.04);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background: var(--sc-bg-app);
+    color: var(--sc-ink-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.sc-card {
+  background: var(--sc-bg-surface);
+  border: 1px solid var(--sc-border-hairline);
+  border-radius: 14px;
+  box-shadow: var(--sc-shadow-card);
+}
+
+.sc-input {
+  background: #FAF9F5;
+  border: 1px solid var(--sc-border-hairline);
+  border-radius: 10px;
+  color: var(--sc-ink-primary);
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+.sc-input:focus {
+  background: #FFFFFF;
+  border-color: var(--sc-accent);
+  box-shadow: 0 0 0 3px rgba(11, 107, 203, 0.14);
+  outline: none;
+}
+
+.sc-select {
+  background: #FFFFFF;
+  border: 1px solid var(--sc-border-hairline);
+  border-radius: 9px;
+  color: var(--sc-ink-primary);
+}
+
+.sc-select:focus {
+  border-color: var(--sc-accent);
+  box-shadow: 0 0 0 3px rgba(11, 107, 203, 0.14);
+  outline: none;
+}

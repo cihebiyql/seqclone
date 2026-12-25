@@ -30,7 +30,8 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
     const body = await resp.text();
     let msg = body;
     try {
-      msg = JSON.parse(body).detail || body;
+      const parsed = JSON.parse(body);
+      msg = typeof parsed.detail === 'string' ? parsed.detail : JSON.stringify(parsed.detail || body);
     } catch {
       /* ignore */
     }
@@ -40,45 +41,82 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const seqcloneApi = {
-  getCatalog: () => apiJson<any>('/api/catalog'),
-  getSample: async (name: string): Promise<string> => {
-    const resp = await fetch(`/api/sample/${encodeURIComponent(name)}`, { headers: authHeaders() });
+  getCatalog: (signal?: AbortSignal) => apiJson<any>('/api/catalog', { signal }),
+  getSample: async (name: string, signal?: AbortSignal): Promise<string> => {
+    const resp = await fetch(`/api/sample/${encodeURIComponent(name)}`, { headers: authHeaders(), signal });
     if (!resp.ok) throw new Error(await resp.text());
     return await resp.text();
   },
-  analyzeMsa: (body: { text: string; fmt?: string; secondary_structure?: string | null; max_preview_sequences?: number }) =>
-    apiJson<any>('/api/msa/analyze', { method: 'POST', body: JSON.stringify(body) }),
-  benchmarkMsa: (num_sequences = 10000, length = 120) =>
-    apiJson<any>('/api/msa/benchmark', { method: 'POST', body: JSON.stringify({ num_sequences, length }) }),
-  renderEspriptSvg: (body: { title?: string; block_width?: number; max_sequences?: number; show_plm_tracks?: boolean }) =>
-    apiJson<{ svg: string }>('/api/msa/espript-svg', { method: 'POST', body: JSON.stringify(body) }),
-  figmolLink: (chain: string, residue_seq: number, structure_path?: string | null) =>
-    apiJson<any>('/api/msa/figmol-link', { method: 'POST', body: JSON.stringify({ chain, residue_seq, structure_path: structure_path ?? null }) }),
-  numberAntibody: (sequence: string, scheme: 'imgt' | 'chothia' | 'kabat' = 'imgt') =>
-    apiJson<any>('/api/antibody/number', { method: 'POST', body: JSON.stringify({ sequence, scheme }) }),
-  buildTree: (msa_text?: string | null, max_taxa = 60) =>
-    apiJson<any>('/api/phylo/tree', { method: 'POST', body: JSON.stringify({ msa_text: msa_text ?? null, max_taxa }) }),
-  evalPrimer: (sequence: string) =>
-    apiJson<any>('/api/cloning/primer-eval', { method: 'POST', body: JSON.stringify({ sequence }) }),
-  designPrimers: (insert_dna: string, target_tm = 60.0) =>
-    apiJson<any>('/api/cloning/primers', { method: 'POST', body: JSON.stringify({ insert_dna, target_tm }) }),
-  batchClone: (body: {
-    fasta_text: string;
-    host: string;
-    vector_id: string;
-    assembly_method: 'golden_gate_bsai' | 'golden_gate_bsmbi' | 'gibson';
-    fusion_tag: string;
-    target_tm?: number;
-  }) => apiJson<any>('/api/cloning/batch', { method: 'POST', body: JSON.stringify(body) }),
-  importSnapgene: async (file: File): Promise<any> => {
+  analyzeMsa: (
+    body: { text: string; fmt?: string; secondary_structure?: string | null; max_preview_sequences?: number },
+    signal?: AbortSignal,
+  ) => apiJson<any>('/api/msa/analyze', { method: 'POST', body: JSON.stringify(body), signal }),
+  benchmarkMsa: (num_sequences = 10000, length = 120, signal?: AbortSignal) =>
+    apiJson<any>('/api/msa/benchmark', { method: 'POST', body: JSON.stringify({ num_sequences, length }), signal }),
+  renderEspriptSvg: (
+    body: {
+      title?: string;
+      block_width?: number;
+      max_sequences?: number;
+      show_plm_tracks?: boolean;
+      msa_text?: string | null;
+      secondary_structure?: string | null;
+    },
+    signal?: AbortSignal,
+  ) => apiJson<{ svg: string }>('/api/msa/espript-svg', { method: 'POST', body: JSON.stringify(body), signal }),
+  figmolLink: (chain: string, residue_seq: number, structure_path?: string | null, signal?: AbortSignal) =>
+    apiJson<any>('/api/msa/figmol-link', {
+      method: 'POST',
+      body: JSON.stringify({ chain, residue_seq, structure_path: structure_path ?? null }),
+      signal,
+    }),
+  numberAntibody: (sequence: string, scheme: 'imgt' | 'chothia' | 'kabat' = 'imgt', signal?: AbortSignal) =>
+    apiJson<any>('/api/antibody/number', { method: 'POST', body: JSON.stringify({ sequence, scheme }), signal }),
+  buildTree: (msa_text?: string | null, max_taxa = 60, method: 'nj' | 'upgma' = 'nj', signal?: AbortSignal) =>
+    apiJson<any>('/api/phylo/tree', { method: 'POST', body: JSON.stringify({ msa_text: msa_text ?? null, max_taxa, method }), signal }),
+  evalPrimer: (sequence: string, signal?: AbortSignal) =>
+    apiJson<any>('/api/cloning/primer-eval', { method: 'POST', body: JSON.stringify({ sequence }), signal }),
+  designPrimers: (insert_dna: string, target_tm = 60.0, signal?: AbortSignal) =>
+    apiJson<any>('/api/cloning/primers', { method: 'POST', body: JSON.stringify({ insert_dna, target_tm }), signal }),
+  batchClone: (
+    body: {
+      fasta_text: string;
+      host: string;
+      vector_id: string;
+      assembly_method: 'golden_gate_bsai' | 'golden_gate_bsmbi' | 'gibson';
+      fusion_tag: string;
+      target_tm?: number;
+    },
+    signal?: AbortSignal,
+  ) => apiJson<any>('/api/cloning/batch', { method: 'POST', body: JSON.stringify(body), signal }),
+  importSnapgene: async (file: File, signal?: AbortSignal): Promise<any> => {
     const fd = new FormData();
     fd.append('file', file);
-    const resp = await fetch('/api/cloning/import-dna', { method: 'POST', headers: authHeaders(), body: fd });
-    if (!resp.ok) throw new Error(await resp.text());
+    const resp = await fetch('/api/cloning/import-dna', { method: 'POST', headers: authHeaders(), body: fd, signal });
+    if (!resp.ok) {
+      const txt = await resp.text();
+      try {
+        throw new Error(JSON.parse(txt).detail || txt);
+      } catch {
+        throw new Error(txt || `HTTP ${resp.status}`);
+      }
+    }
     return await resp.json();
   },
-  orderPlate: (body: { plate_format: 96 | 384; fill_order?: 'row' | 'col'; vendor: 'twist' | 'idt'; plate_name?: string }) =>
-    apiJson<any>('/api/order/plate', { method: 'POST', body: JSON.stringify(body) }),
-  vendorCheck: (body: { vendor: 'twist' | 'idt'; constructs: Array<{ id: string; sequence: string }>; oauth_token?: string; dry_run?: boolean }) =>
-    apiJson<any>('/api/order/vendor-check', { method: 'POST', body: JSON.stringify(body) }),
+  orderPlate: (
+    body: {
+      plate_format: 96 | 384;
+      fill_order?: 'row' | 'col';
+      vendor: 'twist' | 'idt';
+      plate_name?: string;
+      strict?: boolean;
+      constructs?: any[];
+      vector_name?: string;
+    },
+    signal?: AbortSignal,
+  ) => apiJson<any>('/api/order/plate', { method: 'POST', body: JSON.stringify(body), signal }),
+  vendorCheck: (
+    body: { vendor: 'twist' | 'idt'; constructs: Array<{ id: string; sequence: string }>; oauth_token?: string; dry_run?: boolean },
+    signal?: AbortSignal,
+  ) => apiJson<any>('/api/order/vendor-check', { method: 'POST', body: JSON.stringify(body), signal }),
 };
