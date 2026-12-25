@@ -1,0 +1,27 @@
+# Virtual environments & Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Packaging & build artifacts (built cleanly during release/CI, never committed to Git)
+dist/
+build/
+*.egg-info/
+src/seqclone/static_ui/
+
+# Frontend dependencies & build caches
+web/node_modules/
+web/tsconfig.tsbuildinfo
+web/dist/
+
+# Local environment secrets, test outputs & scratch
+.env
+.env.*
+output/
+.omx/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-license-gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python-version: "3.12"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Ruff lint
+        run: ruff check src tests packaging
+      - name: Mypy typecheck
+        run: mypy src/seqclone packaging
+      - name: Full-stack Python & Source License/IP Compliance Gate
+        run: python packaging/collect_third_party_notices.py --policy-only --skip-npm
+      - name: Run full scientific, security, CLI & MCP test suite
+        run: pytest tests -v
+
+  frontend-and-full-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install Python package
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Typecheck and build static web studio
+        working-directory: web
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
+      - name: Full-stack License/IP Gate & THIRD_PARTY_NOTICES verify
+        run: python packaging/collect_third_party_notices.py --check
+      - name: Run full scientific, security, CLI & MCP test suite
+        run: pytest tests -v
+      - name: Build sdist & wheel + strict twine check
+        run: |
+          python -m build --sdist --wheel
+          twine check --strict dist/*
+      - name: Verify built wheel in clean venv (static_ui/index.html & GET / HTTP 200)
+        run: |
+          python -m venv /tmp/clean-venv
+          /tmp/clean-venv/bin/pip install dist/*.whl
+          /tmp/clean-venv/bin/python -c "
+          import seqclone
+          from fastapi.testclient import TestClient
+          from seqclone.server.app import STATIC_UI_DIR, create_app
+          index = STATIC_UI_DIR / 'index.html'
+          assert index.is_file(), f'Missing bundled static_ui/index.html: {index}'
+          client = TestClient(create_app(session_token='ci-wheel-smoke'))
+          resp = client.get('/')
+          assert resp.status_code == 200, f'Expected HTTP 200 from GET /, got {resp.status_code}'
+          assert 'seqclone-token' in resp.text
+          print('Wheel verification OK:', seqclone.__version__, index)
+          "

@@ -1,0 +1,131 @@
+[build-system]
+requires = ["hatchling>=1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "seqclone"
+version = "0.1.0"
+description = "Open-source local-first 1D sequence, publication ESPript MSA, compliant antibody numbering, and 96/384-well AI-first batch cloning & dry-to-wet ordering workbench (MIT, zero GPL)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+requires-python = ">=3.11"
+authors = [{ name = "Qiule Yu", email = "cihebiyql@users.noreply.github.com" }]
+keywords = [
+    "bioinformatics",
+    "msa",
+    "espript",
+    "molecular-cloning",
+    "golden-gate",
+    "gibson-assembly",
+    "codon-optimization",
+    "primer-design",
+    "antibody-numbering",
+    "imgt",
+    "protein-design",
+    "mcp-server",
+    "local-first",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Typing :: Typed",
+]
+dependencies = [
+    "numpy>=1.26.0",
+    "pydantic>=2.7.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "typer>=0.12.0",
+    "rich>=13.7.0",
+    "mcp>=1.26.0",
+    "httpx>=0.27.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/cihebiyql/seqclone"
+Repository = "https://github.com/cihebiyql/seqclone"
+Issues = "https://github.com/cihebiyql/seqclone/issues"
+Documentation = "https://github.com/cihebiyql/seqclone#readme"
+Changelog = "https://github.com/cihebiyql/seqclone/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.9.0",
+    "mypy>=1.13.0",
+    "build>=1.2.0",
+    "twine>=5.0.0",
+]
+
+[project.scripts]
+seqclone = "seqclone.cli:app"
+seqclone-mcp = "seqclone.mcp_server.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/seqclone"]
+artifacts = [
+    "src/seqclone/static_ui/**",
+    "src/seqclone/samples/**",
+    "src/seqclone/py.typed",
+]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/seqclone/**",
+    "tests/**",
+    "web/src/**",
+    "web/index.html",
+    "web/package.json",
+    "web/package-lock.json",
+    "web/tsconfig.json",
+    "web/vite.config.ts",
+    "packaging/**",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md",
+    "CHANGELOG.md",
+    "CITATION.cff",
+    "CODE_OF_CONDUCT.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "llms.txt",
+    "pyproject.toml",
+]
+exclude = [
+    "web/node_modules",
+    "web/tsconfig.tsbuildinfo",
+    "web/dist",
+]
+artifacts = [
+    "src/seqclone/static_ui/**",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+src = ["src", "tests", "packaging"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501", "B008", "SIM105", "SIM108"]
+
+[tool.mypy]
+python_version = "3.11"
+no_site_packages = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = false

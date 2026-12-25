@@ -1,0 +1,79 @@
+name: Release (GitHub)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package, build static UI & verify compliance + tests
+        run: |
+          python -m pip install --upgrade pip build twine
+          pip install -e ".[dev]"
+          cd web && npm ci && npx tsc --noEmit && npm run build && cd ..
+          python packaging/collect_third_party_notices.py --check
+          ruff check src tests packaging
+          mypy src/seqclone packaging
+          pytest tests -v
+
+      - name: Build Python sdist & wheel + strict twine check
+        run: |
+          python -m build --sdist --wheel
+          twine check --strict dist/*
+
+      - name: Verify built wheel in clean venv (static_ui/index.html & GET / HTTP 200)
+        run: |
+          python -m venv /tmp/clean-venv
+          /tmp/clean-venv/bin/pip install dist/*.whl
+          /tmp/clean-venv/bin/python -c "
+          import seqclone
+          from fastapi.testclient import TestClient
+          from seqclone.server.app import STATIC_UI_DIR, create_app
+          index = STATIC_UI_DIR / 'index.html'
+          assert index.is_file(), f'Missing bundled static_ui/index.html: {index}'
+          client = TestClient(create_app(session_token='release-wheel-smoke'))
+          resp = client.get('/')
+          assert resp.status_code == 200, f'Expected HTTP 200 from GET /, got {resp.status_code}'
+          assert 'seqclone-token' in resp.text
+          print('Release wheel verification OK:', seqclone.__version__, index)
+          "
+
+      - name: Upload Python release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: dist/*
+
+  github-release:
+    needs: [build-and-verify]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*

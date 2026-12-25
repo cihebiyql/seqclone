@@ -1,0 +1,55 @@
+# SeqClone
+
+> Open-source (MIT, zero GPL), local-first workbench for 1D protein/DNA sequence analysis, 10,000+ sequence HTML5 Canvas MSA & publication-grade ESPript vector SVG export, commercial-safe antibody/VHH numbering (IMGT CC BY-4.0), Neighbor-Joining (NJ) phylogenetics, clean-room SantaLucia (2004) / Owczarzy (2008) primer thermodynamics, 96/384-well Golden Gate & Gibson batch cloning with true ligated-plasmid ORF verification, read-only clean-room SnapGene `.dna` import, Twist/IDT plate ordering CSVs, and a 5-tool Model Context Protocol (MCP) server.
+
+- Repository: https://github.com/cihebiyql/seqclone
+- License: MIT (zero GPL / AGPL / non-commercial dependencies — enforced automatically in CI)
+- Privacy: 100% local-first on `127.0.0.1` (`--offline` air-gapped mode supported)
+
+## Core Capabilities
+- **Web Canvas 10k MSA & ESPript Vector SVG**: NumPy-vectorized parsing of `FASTA`, `A3M` (structural lowercase-insertion detection preserving soft-masked FASTA), `Stockholm (.sto)`, and `Clustal (.aln)`; 60fps virtualized HTML5 Canvas viewer; publication ESPript SVG (strict 100% white-on-red identity, framed ≥70% physicochemical similarity, vector α-helix/β-strand 2° structure ribbon, pLDDT / MSA conservation / ESMC / ProteinMPNN / IMGT CDR tracks); 1-click FigMOL Studio 3D deep-link & MCP handoff.
+- **Commercial-Safe Antibody / VHH Numbering & NJ Phylogram**: Built-in clean-room MIT canonical anchor engine (`Cys23`, FR2 `W-x-[RQLK]-Q` `Trp41`, `Cys104`, `WGxG`/`FGxG`) for `VH`, `VL`, and camelid `VHH` (IMGT FR2 `42/49/50/52` hallmarks) across `imgt`, `chothia`, and `kabat`, with optional upgrade to user-installed `ANARCI` (BSD-3) / `AbNumber` (MIT) and strict exclusion of `AntPack` / `RIOT`. Saitou–Nei Neighbor-Joining (NJ, default; optional UPGMA) Poisson-corrected Newick & SVG phylograms.
+- **Clean-Room MIT Thermodynamic Primer Engine**: SantaLucia & Hicks (2004) unified nearest-neighbor duplex thermodynamics + Owczarzy et al. (2008) Na⁺/Mg²⁺/dNTP chelation salt correction, hairpin/self-dimer/3'-extensible dimer/hetero-dimer screening (strictly zero GPL `primer3`/`primer3-py`).
+- **96/384-Well Batch Cloning, Clean-Room `.dna` Import & Twist/IDT Plate Ordering**: Multi-host CAI codon optimizer (`e_coli`, `human_hek293`, `cho`, `yeast`), synonymous restriction-site/homopolymer/GC-window de-risking, overhang-anchored Golden Gate (`BsaI`/`BsmBI`) & Gibson assembly (`pET28a_gg`, `pcDNA34_gg`, `pFUSE_Fc`), true ligated-plasmid ORF verification, GenBank (`.gb`) + Plasmid SVG, pure-Python MIT read-only SnapGene `.dna` TLV importer (XXE-hardened), formula-safe Twist/IDT CSV + Plate Map JSON (`seqclone_plate_map_v1`), and `--offline`-guarded optional OAuth complexity check.
+
+## CLI Commands (`seqclone`)
+- `seqclone open [--port 8766] [--no-browser] [--offline]`
+- `seqclone msa <msa_file> [--svg <out.svg>] [--title "..."] [--block-width 60]`
+- `seqclone antibody <sequence> [--scheme imgt|chothia|kabat]`
+- `seqclone primers <dna> [--tm 60.0] [--fwd-overhang ...] [--rev-overhang ...]`
+- `seqclone clone-batch <fasta_file> [--out-dir ./output] [--stem seqclone_plate] [--host e_coli] [--vector pET28a_gg] [--assembly golden_gate_bsai|golden_gate_bsmbi|gibson] [--tag c_his6] [--vendor twist|idt] [--plate-format 96|384] [--offline]`
+- `seqclone order-plate <dna_fasta> [--out-dir ./output] [--stem seqclone_plate] [--vendor twist|idt] [--plate-format 96|384] [--fill-order row|col] [--vector-name Custom_Vector] [--strict|--no-strict]`
+- `seqclone mcp serve [--transport stdio|streamable-http]`
+- `seqclone mcp install <workbuddy|claude|claude-code|cursor> [--dry-run]`
+
+## 5 MCP Tools (`seqclone-mcp`)
+- `analyze_msa(fasta_or_path, fmt="auto", secondary_structure=None, svg_out_dir=None, stem="espript_alignment")`
+- `number_antibody(sequence, scheme="imgt")`
+- `design_primers(insert_dna, target_tm=60.0, fwd_overhang="", rev_overhang="")`
+- `batch_clone_and_plate(fasta_or_path, host="e_coli", vector_id="pET28a_gg", assembly_method="golden_gate_bsai", fusion_tag="c_his6", plate_format=96, vendor="twist", out_dir=None, stem="seqclone_order")`
+- `figmol_deep_link(chain, residue_seq, structure_path=None)`
+
+## Local HTTP API (`127.0.0.1`, Header `X-SeqClone-Token` + `X-SeqClone-Session`)
+- `GET /api/health`
+- `GET /api/catalog`
+- `GET /api/sample/{sample_name}`
+- `POST /api/msa/analyze`
+- `POST /api/msa/benchmark`
+- `POST /api/msa/espript-svg`
+- `POST /api/msa/figmol-link`
+- `POST /api/antibody/number`
+- `POST /api/phylo/tree`
+- `POST /api/cloning/primer-eval`
+- `POST /api/cloning/primers`
+- `POST /api/cloning/batch`
+- `POST /api/cloning/import-dna`
+- `POST /api/order/plate`
+- `POST /api/order/vendor-check`
+
+## Key Documentation
+- [README.md](https://github.com/cihebiyql/seqclone/blob/main/README.md)
+- [SECURITY.md](https://github.com/cihebiyql/seqclone/blob/main/SECURITY.md)
+- [CHANGELOG.md](https://github.com/cihebiyql/seqclone/blob/main/CHANGELOG.md)
+- [CONTRIBUTING.md](https://github.com/cihebiyql/seqclone/blob/main/CONTRIBUTING.md)
+- [THIRD_PARTY_NOTICES.md](https://github.com/cihebiyql/seqclone/blob/main/THIRD_PARTY_NOTICES.md)
+- [Sample & Benchmark Attribution](https://github.com/cihebiyql/seqclone/blob/main/src/seqclone/samples/ATTRIBUTION.md)
