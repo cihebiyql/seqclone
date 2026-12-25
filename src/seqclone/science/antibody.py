@@ -17,6 +17,8 @@ import re
 from collections import Counter
 from typing import Any, Literal
 
+from seqclone.science.germline_pssm import evaluate_germline_and_humanness
+
 CANONICAL_AA = set("ACDEFGHIKLMNPQRSTVWY")
 _VALID_SCHEMES = {"imgt", "chothia", "kabat"}
 
@@ -479,14 +481,17 @@ def _assign_imgt_numbering(
         idx = cdr2_s + offset
         out.append({"seq_pos": idx + 1, "number": num_s, "aa": seq[idx], "region": "CDR2"})
 
-    # FR3 (66..104 anchored strictly at Cys104 = 104, with canonical IMGT pos 73 gap for 37-aa FR3 before Cys104)
+    # FR3 (66..104 anchored strictly at Cys104 = 104)
     fr3_len_pre_cys = cys104 - cdr2_e
     if fr3_len_pre_cys == 37:
+        # Canonical Heavy (VH/VHH) FR3: IMGT gap at 73 (66..72 + 74..104)
         fr3_nums = [str(n) for n in range(66, 73)] + [str(n) for n in range(74, 105)]
     elif fr3_len_pre_cys == 38:
         fr3_nums = [str(n) for n in range(66, 105)]
+    elif fr3_len_pre_cys == 35:
+        # Canonical Light (IGKV/IGLV) FR3: IMGT gaps at 73, 81, 82 (66..72 + 74..80 + 83..104)
+        fr3_nums = [str(n) for n in range(66, 73)] + [str(n) for n in range(74, 81)] + [str(n) for n in range(83, 105)]
     elif fr3_len_pre_cys < 37:
-        # VL kappa/lambda FR3 typically has 32 residues before Cys104 (gaps at 73, 81, 82, etc.)
         head_n = min(7, fr3_len_pre_cys)
         tail_n = fr3_len_pre_cys - head_n
         fr3_nums = [str(66 + k) for k in range(head_n)] + [str(104 - tail_n + k) for k in range(tail_n)] + ["104"]
@@ -797,9 +802,9 @@ def number_antibody_sequence(
     else:
         chain_type, vhh_diag = _classify_heavy_vh_vs_vhh(seq, trp41, j_pos=j_pos)
 
-    # Determine clean V-domain start (handles signal peptides/N-tags without corrupting FR1 numbering)
+    # Determine clean V-domain start (handles 1-3 aa cloning scars like M/MA/TG/STG AND 19-25 aa signal peptides!)
     canonical_pre_cys = 22 if chain_type == "VL" else 21
-    v_start = max(0, cys23 - canonical_pre_cys) if cys23 > (canonical_pre_cys + 4) else 0
+    v_start = max(0, cys23 - canonical_pre_cys) if cys23 > canonical_pre_cys else 0
 
     # Determine exact FR4 end (11 aa for VH/VHH, 10 aa for VL) so constant regions/tags are NOT labeled FR4
     expected_fr4_len = 10 if chain_type == "VL" else 11
@@ -897,10 +902,50 @@ def number_antibody_sequence(
         {"name": "CDR3", "start": cdr3_s + 1, "end": cdr3_e, "length": cdr3_e - cdr3_s, "sequence": seq[cdr3_s:cdr3_e]},
     ]
 
+    # Always compute IMGT framework alignment to run the pure-MIT Germline PSSM gate (closes AB-02 decoy ceiling!)
+    if chain_type == "VL":
+        imgt_c1_s, imgt_c1_e = max(v_start, min(cys23 + 4, trp41 - 1)), max(cys23 + 5, min(trp41 - 2, trp41))
+        imgt_c2_s, imgt_c2_e = max(trp41 + 10, min(trp41 + 15, cys104 - 5)), max(trp41 + 16, min(imgt_l2_e, cys104 - 2))
+    else:
+        imgt_c1_s, imgt_c1_e = max(v_start, min(cys23 + 4, trp41 - 1)), max(cys23 + 5, min(trp41 - 2, trp41))
+        imgt_c2_s, imgt_c2_e = max(trp41 + 10, min(imgt_h2_s, cys104 - 5)), max(trp41 + 16, min(imgt_h2_e, cys104 - 2))
+    imgt_c3_s, imgt_c3_e = max(cys104 + 1, min(cys104 + 1, j_pos)), max(cys104 + 2, min(j_pos, len(seq)))
+
+    imgt_numbering = _assign_imgt_numbering(
+        seq,
+        v_start,
+        cys23,
+        trp41,
+        cys104,
+        j_pos,
+        fr4_end,
+        imgt_c1_s,
+        imgt_c1_e,
+        imgt_c2_s,
+        imgt_c2_e,
+        imgt_c3_s,
+        imgt_c3_e,
+    )
+    germline_res = evaluate_germline_and_humanness(imgt_numbering, chain_type=chain_type, cdrs=cdrs)
+    if not germline_res["passed_pssm_gate"]:
+        return {
+            "is_antibody": False,
+            "chain_type": "non_antibody",
+            "scheme": scheme,
+            "backend": "clean_room_imgt_anchors",
+            "reason": (
+                f"Failed IMGT germline PSSM validation "
+                f"(PSSM={germline_res['pssm_bits_per_pos']:.2f} bits/pos, "
+                f"best germline ID={germline_res['best_germline_identity_pct']:.1f}%)."
+            ),
+            "ig_validation": ig_diag,
+            "germline_analysis": germline_res,
+            "cdrs": [],
+            "numbering": [],
+        }
+
     if scheme == "imgt":
-        numbering = _assign_imgt_numbering(
-            seq, v_start, cys23, trp41, cys104, j_pos, fr4_end, cdr1_s, cdr1_e, cdr2_s, cdr2_e, cdr3_s, cdr3_e
-        )
+        numbering = imgt_numbering
         policy_note = "IMGT symmetrical gap/insertion numbering (CDR1 27-38, CDR2 56-65, CDR3 105-117 with 111.x/112.x)"
     else:
         numbering = _assign_kabat_chothia_numbering(
@@ -918,7 +963,7 @@ def number_antibody_sequence(
         "fr4_truncated": fr4_truncated,
         "v_domain_range": {"start": v_start + 1, "end": fr4_end},
         "license_notice": (
-            "IMGT CDR definitions (CC BY-4.0) + clean-room MIT Ig-fold anchor engine; "
+            "IMGT CDR & germline definitions (CC BY-4.0) + clean-room MIT PSSM anchor engine; "
             "install optional ANARCI (BSD-3) / AbNumber (MIT) for HMM-gapped numbering. Zero AntPack/RIOT."
         ),
         "anchors": {
@@ -928,6 +973,7 @@ def number_antibody_sequence(
             "j_motif_pos": j_pos + 1,
         },
         "ig_validation": ig_diag,
+        "germline_analysis": germline_res,
         "vhh_hallmarks": vhh_diag,
         "cdrs": cdrs,
         "numbering": numbering,
