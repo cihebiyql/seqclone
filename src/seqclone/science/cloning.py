@@ -516,6 +516,51 @@ def optimize_and_derisk_cds(
         if not changed:
             break
 
+    # 4. Break 6-bp exact palindromes inside the 5' and 3' 24-bp primer-landing zones (prevents 3' self-dimers like CAGCTG/CTGCAG!)
+    if len(codons) >= 10:
+        dna = "".join(codons)
+        cur_hits = _count_motifs(lf + dna + rf)
+        cur_h6 = _count_homopolymers(dna, 6)
+        zones = [range(0, min(8, len(codons))), range(max(0, len(codons) - 8), len(codons))]
+        for zone_codons in zones:
+            z_start = min(zone_codons) * 3
+            z_end = (max(zone_codons) + 1) * 3
+            for _ in range(4):
+                sub = "".join(codons)[z_start:z_end]
+                pal_pos = -1
+                for k in range(0, max(0, len(sub) - 5)):
+                    hexamer = sub[k : k + 6]
+                    if hexamer == reverse_complement(hexamer):
+                        pal_pos = z_start + k
+                        break
+                if pal_pos < 0:
+                    break
+                c_lo = pal_pos // 3
+                c_hi = min(len(codons) - 1, (pal_pos + 5) // 3)
+                broke = False
+                for ci in range(c_lo, c_hi + 1):
+                    orig = codons[ci]
+                    aa = CODON_TO_AA[orig]
+                    for alt, w in table.get(aa, []):
+                        if alt == orig or w < 0.25:
+                            continue
+                        codons[ci] = alt
+                        cand_dna = "".join(codons)
+                        cand_sub = cand_dna[z_start:z_end]
+                        still_pal = any(
+                            cand_sub[k : k + 6] == reverse_complement(cand_sub[k : k + 6])
+                            for k in range(0, max(0, len(cand_sub) - 5))
+                        )
+                        if (not still_pal) and _count_motifs(lf + cand_dna + rf) <= cur_hits and _count_homopolymers(cand_dna, 6) <= cur_h6:
+                            repairs_made += 1
+                            broke = True
+                            break
+                        codons[ci] = orig
+                    if broke:
+                        break
+                if not broke:
+                    break
+
     final_dna = "".join(codons)
     final_ctx = lf + final_dna + rf
     translated = translate_dna(final_dna, require_triplet=True)

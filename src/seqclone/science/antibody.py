@@ -143,7 +143,8 @@ def _try_abnumber(sequence: str, scheme: str) -> dict[str, Any] | None:
                         "sequence": "".join(numbering[i - 1]["aa"] for i in range(s_p, e_p + 1)),
                     }
                 )
-        return {
+        v_range = {"start": 1, "end": len(numbering)}
+        res_out: dict[str, Any] = {
             "is_antibody": True,
             "chain_type": _normalize_external_chain_type(chain.chain_type, sequence),
             "scheme": scheme,
@@ -151,9 +152,15 @@ def _try_abnumber(sequence: str, scheme: str) -> dict[str, Any] | None:
             "approximate_numbering": False,
             "numbering_policy": f"HMM-backed {scheme.upper()} via AbNumber/ANARCI",
             "fr4_truncated": False,
+            "v_domain_range": v_range,
             "cdrs": cdrs,
             "numbering": numbering,
         }
+        if scheme == "imgt":
+            res_out["germline_analysis"] = evaluate_germline_and_humanness(
+                numbering, chain_type=res_out["chain_type"], cdrs=cdrs
+            )
+        return res_out
     except Exception:
         return None
 
@@ -244,7 +251,8 @@ def _try_anarci(sequence: str, scheme: str) -> dict[str, Any] | None:
                         "sequence": "".join(numbering[i - 1]["aa"] for i in range(s_p, e_p + 1)),
                     }
                 )
-        return {
+        v_range = {"start": 1, "end": len(numbering)}
+        res_out: dict[str, Any] = {
             "is_antibody": True,
             "chain_type": chain_type,
             "scheme": scheme,
@@ -252,9 +260,15 @@ def _try_anarci(sequence: str, scheme: str) -> dict[str, Any] | None:
             "approximate_numbering": False,
             "numbering_policy": f"HMM-backed {scheme.upper()} via ANARCI",
             "fr4_truncated": False,
+            "v_domain_range": v_range,
             "cdrs": cdrs,
             "numbering": numbering,
         }
+        if scheme == "imgt":
+            res_out["germline_analysis"] = evaluate_germline_and_humanness(
+                numbering, chain_type=chain_type, cdrs=cdrs
+            )
+        return res_out
     except Exception:
         return None
 

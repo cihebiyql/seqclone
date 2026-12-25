@@ -409,7 +409,7 @@ def _score_single_candidate(
     qc = full_ev if full_ev is not None else anneal_ev
     sec_pen = (
         max(0.0, -qc["self_dimer_dg"] - 5.5) * 1.4
-        + max(0.0, -qc["self_dimer_3prime_dg"] - 3.0) * 2.5
+        + max(0.0, -qc["self_dimer_3prime_dg"] - 3.0) * 4.5
         + max(0.0, -qc["hairpin_dg"] - 2.5) * 1.8
     )
     homo_pen = max(0, qc["max_homopolymer"] - 3) * 1.8
