@@ -1,7 +1,7 @@
 # Third-Party Licenses & Notices
 
 SeqClone is licensed under the MIT License (see [LICENSE](./LICENSE)).
-This file is auto-generated and CI-enforced via `packaging/collect_third_party_notices.py --check` against `packaging/license_ci_policy.json` (schema `1.0.0`, audit date `2026-12-25`).
+This file is auto-generated and CI-enforced via `packaging/collect_third_party_notices.py --check` against `packaging/license_ci_policy.json` (schema `1.1.0`, audit date `2026-12-26`).
 
 > Zero GPL / AGPL / Academic-NonCommercial / Proprietary dependencies are permitted anywhere in Python runtime or npm lockfiles. Any violation fails CI immediately.
 

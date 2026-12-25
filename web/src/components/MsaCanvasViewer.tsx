@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, ExternalLink, FileCode2, Layers, Sparkles } from 'lucide-react';
+import { Download, ExternalLink, FileCode2, FlaskConical, Layers, Sparkles, Upload, X } from 'lucide-react';
 import { seqcloneApi } from '../api/client';
 import { safeDownloadBlob, safeLocalDeepLink, sanitizeSvgMarkup } from '../utils/safeSvg';
 
@@ -7,8 +7,11 @@ interface Props {
   lang: 'zh' | 'en';
   msaData: any | null;
   msaText: string;
+  wetlabOverlay: any | null;
+  demoWetlabCsv: string;
   onMsaTextChange: (txt: string) => void;
   onMsaLoaded: (res: any) => void;
+  onWetlabLoaded: (rawText: string, mapped: any | null) => void;
 }
 
 const CLUSTAL_COLORS: Record<string, string> = {
@@ -25,7 +28,16 @@ const CLUSTAL_COLORS: Record<string, string> = {
 const DEMO_VHH_SS =
   'CCEEEECCCTTEEEEEECCCEEEEEEEECCCTTTCCEEEEEECCCTTEEEEEEECCCTTTCCCEEEEECCCTTEEEEEEECCHHHEEEEEEECCCTTEEEEEEECCCTTCCCCCCCCCCEEEEEECC';
 
-export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsaLoaded }: Props) {
+export function MsaCanvasViewer({
+  lang,
+  msaData,
+  msaText,
+  wetlabOverlay,
+  demoWetlabCsv,
+  onMsaTextChange,
+  onMsaLoaded,
+  onWetlabLoaded,
+}: Props) {
   const [scheme, setScheme] = useState<'espript' | 'clustal'>('espript');
   const [ssTrack, setSsTrack] = useState('');
   const [blockWidth, setBlockWidth] = useState(60);
@@ -37,6 +49,7 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
   const [scrollRow, setScrollRow] = useState(0);
   const [scrollCol, setScrollCol] = useState(0);
   const [selectedLink, setSelectedLink] = useState<any | null>(null);
+  const [hoveredWetlab, setHoveredWetlab] = useState<{ seqId: string; rec: any } | null>(null);
   const [canvasWidth, setCanvasWidth] = useState(960);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -45,8 +58,10 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
 
   const safeSvg = useMemo(() => (espriptSvg ? sanitizeSvgMarkup(espriptSvg) : ''), [espriptSvg]);
   const safeDeepUrl = useMemo(() => safeLocalDeepLink(selectedLink?.deep_link_url), [selectedLink]);
+  const hasWetlab = Boolean(wetlabOverlay && wetlabOverlay.matched_count > 0);
+  const wetlabStripW = hasWetlab ? 132 : 0;
+  const labelW = 148 + wetlabStripW;
 
-  // Responsive ResizeObserver for crisp native-DPR canvas width without downscaling distortion
   useEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -59,6 +74,24 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
     ro.observe(el);
     return () => ro.disconnect();
   }, [msaData]);
+
+  const loadWetlabText = async (rawTxt: string) => {
+    const trimmed = rawTxt.trim();
+    if (!trimmed) return;
+    const reqId = ++reqIdRef.current;
+    setBusy(true);
+    setErr(null);
+    try {
+      const seqIds = (msaData?.sequences ?? []).map((s: any) => String(s.id));
+      const res = await seqcloneApi.ingestWetlabOverlay({ text: trimmed, sequence_ids: seqIds });
+      if (reqId !== reqIdRef.current) return;
+      onWetlabLoaded(trimmed, res);
+    } catch (e: any) {
+      if (reqId === reqIdRef.current) setErr(e?.message || 'Wet-lab overlay import failed');
+    } finally {
+      if (reqId === reqIdRef.current) setBusy(false);
+    }
+  };
 
   const runAnalyze = async (overrideText?: string, overrideSs?: string) => {
     const txt = (overrideText ?? msaText).trim();
@@ -130,7 +163,7 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
     return Math.min(376, Math.max(176, 46 + nRows * 18 + 14));
   }, [msaData]);
 
-  // Virtualized 60fps HTML5 Canvas MSA renderer (DPR + ResizeObserver aware)
+  // Virtualized 60fps HTML5 Canvas MSA renderer + Wet-Lab AssayLink heatmap sidebar
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !msaData) return;
@@ -147,7 +180,6 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, W, H);
 
-    const labelW = 152;
     const cellW = 14;
     const rowH = 18;
     const topBarH = 46;
@@ -158,6 +190,7 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
     const esmc = msaData.tracks?.esmc_conservation ?? [];
     const cdrs = msaData.tracks?.cdrs ?? [];
     const masterPos = msaData.master_seq_positions ?? [];
+    const wlMap: Record<string, any> = wetlabOverlay?.by_sequence_id ?? {};
 
     const cdrByMaster = new Map<number, string>();
     for (const c of cdrs) {
@@ -182,6 +215,15 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
     ctx.fillStyle = '#0B7A56';
     const esmcSrc = msaData.tracks_provenance?.esmc_conservation === 'user_esmc_track' ? 'ESMC' : 'MSA Cons.';
     ctx.fillText(`${esmcSrc} / IMGT CDR`, 10, 36);
+
+    if (hasWetlab) {
+      ctx.font = 'bold 8.5px Arial, sans-serif';
+      ctx.fillStyle = '#767A86';
+      ctx.fillText('QC', 148, 36);
+      ctx.fillText('KD', 166, 36);
+      ctx.fillText('Tm', 208, 36);
+      ctx.fillText('Mono', 244, 36);
+    }
 
     const alnLen = msaData.alignment_length ?? 0;
     const endCol = Math.min(alnLen, scrollCol + visCols);
@@ -211,7 +253,32 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
       ctx.fillRect(0, y, labelW, rowH);
       ctx.fillStyle = r === 0 ? '#141518' : '#4B4F58';
       ctx.font = r === 0 ? 'bold 10.5px Arial, sans-serif' : '10px Arial, sans-serif';
-      ctx.fillText(String(rec.id).slice(0, 19), 10, y + 13);
+      ctx.fillText(String(rec.id).slice(0, 18), 10, y + 13);
+
+      // Render aligned wet-lab AssayLink heatmap pills beside sequence name
+      if (hasWetlab) {
+        const wrec = wlMap[rec.id];
+        if (wrec) {
+          ctx.fillStyle = wrec.colors.qc;
+          ctx.beginPath();
+          ctx.arc(154, y + 9, 4, 0, Math.PI * 2);
+          ctx.fill();
+
+          const drawCell = (x: number, w: number, col: string, txt: string) => {
+            ctx.fillStyle = col;
+            ctx.fillRect(x, y + 2, w, rowH - 4);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = 'bold 8.5px Consolas, monospace';
+            ctx.fillText(txt.slice(0, 6), x + 2, y + 12);
+          };
+          const kdTxt = wrec.kd_nm != null ? `${wrec.kd_nm < 10 ? wrec.kd_nm.toFixed(1) : Math.round(wrec.kd_nm)}nM` : '-';
+          const tmTxt = wrec.tm_c != null ? `${wrec.tm_c.toFixed(0)}°` : '-';
+          const moTxt = wrec.monomer_pct != null ? `${wrec.monomer_pct.toFixed(0)}%` : '-';
+          drawCell(164, 40, wrec.colors.affinity, kdTxt);
+          drawCell(207, 32, wrec.colors.tm, tmTxt);
+          drawCell(242, 34, wrec.colors.monomer, moTxt);
+        }
+      }
 
       const seq = rec.sequence;
       ctx.font = 'bold 11px Consolas, monospace';
@@ -245,7 +312,7 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
         ctx.fillText(ch, x + 3, y + 13);
       }
     }
-  }, [msaData, scheme, scrollRow, scrollCol, canvasWidth, dynamicCanvasH]);
+  }, [msaData, scheme, scrollRow, scrollCol, canvasWidth, dynamicCanvasH, wetlabOverlay, hasWetlab, labelW]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -262,12 +329,30 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
     return () => canvas.removeEventListener('wheel', onWheel);
   }, [msaData]);
 
+  const handleCanvasMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!hasWetlab || !msaData || !canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * dynamicCanvasH;
+    if (y < 46) {
+      setHoveredWetlab(null);
+      return;
+    }
+    const rowIdx = scrollRow + Math.floor((y - 46) / 18);
+    const seqRec = msaData.sequences?.[rowIdx];
+    const wl = seqRec ? wetlabOverlay?.by_sequence_id?.[seqRec.id] : null;
+    if (seqRec && wl) {
+      setHoveredWetlab({ seqId: seqRec.id, rec: wl });
+    } else {
+      setHoveredWetlab(null);
+    }
+  };
+
   const handleCanvasClick = async (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!msaData || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
     const clickX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvasWidth;
-    if (clickX < 152) return;
-    const col = scrollCol + Math.floor((clickX - 152) / 14);
+    if (clickX < labelW) return;
+    const col = scrollCol + Math.floor((clickX - labelW) / 14);
     if (col < 0 || col >= (msaData.alignment_length ?? 0)) return;
     const mp = msaData.master_seq_positions?.[col];
     if (mp) {
@@ -288,8 +373,8 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
             <Layers className="w-4 h-4 text-[#0B6BCB]" />
             <h2 className="text-sm font-bold text-[#141518]">
               {lang === 'zh'
-                ? '现代 Web Canvas 万序列 MSA + ESPript 出版级矢量引擎'
-                : 'HiDPI Canvas 10k-Seq MSA & Publication ESPript Vector Engine'}
+                ? '现代 Web Canvas 万序列 MSA + AssayLink 湿实验热图 + ESPript 矢量引擎'
+                : 'HiDPI Canvas 10k-Seq MSA + AssayLink Wet-Lab Heatmap & ESPript Engine'}
             </h2>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -314,8 +399,30 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
               }}
               className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#084E96] border border-sky-200/80 text-xs font-semibold cursor-pointer transition"
             >
-              {lang === 'zh' ? '载入示例 2° 结构' : 'Apply Demo 2° Struct'}
+              {lang === 'zh' ? '载入示例 2° 结构' : 'Demo 2° Struct'}
             </button>
+            <button
+              data-testid="btn-demo-wetlab"
+              disabled={busy || !demoWetlabCsv}
+              onClick={() => void loadWetlabText(demoWetlabCsv)}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#0B7A56] border border-emerald-200/80 text-xs font-semibold cursor-pointer inline-flex items-center gap-1 transition"
+            >
+              <FlaskConical className="w-3.5 h-3.5" />
+              {lang === 'zh' ? '载入湿实验回流示例' : 'Load AssayLink Demo'}
+            </button>
+            <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 bg-white hover:bg-[#F1EFE9] text-xs font-semibold text-[#141518] cursor-pointer transition">
+              <Upload className="w-3.5 h-3.5" /> AssayLink CSV/JSON
+              <input
+                type="file"
+                accept=".csv,.tsv,.json"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  void loadWetlabText(await f.text());
+                }}
+              />
+            </label>
             <button
               data-testid="btn-benchmark-10k"
               disabled={busy}
@@ -323,7 +430,7 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
               className="px-2.5 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-[#6638CC] border border-violet-200/80 text-xs font-semibold cursor-pointer inline-flex items-center gap-1 transition"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              {lang === 'zh' ? '压测 10,000 条秒开' : '10k-Seq Stress'}
+              {lang === 'zh' ? '压测 10,000 条秒开' : '10k Stress'}
             </button>
             <button
               data-testid="btn-analyze-msa"
@@ -383,6 +490,20 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
                   IMGT CDRs: {msaData.tracks.cdrs.map((c: any) => `${c.name}(${c.length})`).join(' · ')}
                 </span>
               )}
+              {hasWetlab && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#0B7A56] border border-emerald-200 font-semibold">
+                  <FlaskConical className="w-3 h-3" />
+                  Wet-Lab: {wetlabOverlay.matched_count}/{msaData.num_sequences}
+                  <button
+                    type="button"
+                    onClick={() => onWetlabLoaded('', null)}
+                    className="ml-0.5 hover:text-[#C21E43] cursor-pointer"
+                    title="Clear wet-lab overlay"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {(['espript', 'clustal'] as const).map((sc) => (
@@ -401,7 +522,6 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
               <select
                 value={blockWidth}
                 onChange={(e) => setBlockWidth(Number(e.target.value))}
-                title="ESPript columns per block"
                 className="sc-select px-2 py-1 text-[11px] font-semibold"
               >
                 <option value={40}>40 cols/row</option>
@@ -411,7 +531,6 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
               <select
                 value={maxSvgSeqs}
                 onChange={(e) => setMaxSvgSeqs(Number(e.target.value))}
-                title="Max sequences in SVG"
                 className="sc-select px-2 py-1 text-[11px] font-semibold"
               >
                 <option value={12}>Top 12</option>
@@ -434,16 +553,35 @@ export function MsaCanvasViewer({ lang, msaData, msaText, onMsaTextChange, onMsa
             <canvas
               ref={canvasRef}
               onClick={handleCanvasClick}
+              onMouseMove={handleCanvasMove}
+              onMouseLeave={() => setHoveredWetlab(null)}
               style={{ width: '100%', height: dynamicCanvasH }}
               className="rounded-xl border border-black/10 cursor-crosshair block"
             />
           </div>
 
+          {hoveredWetlab && (
+            <div className="px-3 py-2 rounded-xl bg-[#FAF9F5] border border-black/10 flex flex-wrap items-center gap-3 text-xs tabular-nums">
+              <span className="font-bold text-[#141518]">{hoveredWetlab.seqId}</span>
+              {hoveredWetlab.rec.well && <span className="font-mono text-[#767A86]">Well {hoveredWetlab.rec.well}</span>}
+              <span className="font-semibold" style={{ color: hoveredWetlab.rec.colors.qc }}>
+                QC: {hoveredWetlab.rec.qc_status}
+              </span>
+              <span>KD: <b>{hoveredWetlab.rec.labels.affinity}</b></span>
+              <span>Tm: <b>{hoveredWetlab.rec.labels.tm}</b></span>
+              <span>Monomer: <b>{hoveredWetlab.rec.labels.monomer}</b></span>
+              {hoveredWetlab.rec.expression_mg_l != null && <span>Titer: <b>{hoveredWetlab.rec.expression_mg_l} mg/L</b></span>}
+              {hoveredWetlab.rec.qc_alarms?.length > 0 && (
+                <span className="text-[#C21E43] font-mono text-[11px]">{hoveredWetlab.rec.qc_alarms.join(' · ')}</span>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#767A86]">
             <span>
               {lang === 'zh'
-                ? '滚轮上下滚动万条序列 · Shift+滚轮左右滑动 · 点击任意列生成 FigMOL Studio 3D 高亮深链'
-                : 'Scroll to browse 10k rows · Shift+Scroll columns · Click any column for FigMOL 3D deep-link'}
+                ? '滚轮上下滚动万条序列 · Shift+滚轮左右滑动 · 悬停查看湿实验数值 · 点击任意列生成 FigMOL 3D 深链'
+                : 'Scroll rows · Shift+Scroll columns · Hover for wet-lab assay details · Click column for FigMOL 3D link'}
             </span>
             <div className="flex items-center gap-3 tabular-nums">
               <label className="flex items-center gap-1.5">

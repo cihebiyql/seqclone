@@ -72,8 +72,33 @@ export const seqcloneApi = {
     }),
   numberAntibody: (sequence: string, scheme: 'imgt' | 'chothia' | 'kabat' = 'imgt', signal?: AbortSignal) =>
     apiJson<any>('/api/antibody/number', { method: 'POST', body: JSON.stringify({ sequence, scheme }), signal }),
-  buildTree: (msa_text?: string | null, max_taxa = 60, method: 'nj' | 'upgma' = 'nj', signal?: AbortSignal) =>
-    apiJson<any>('/api/phylo/tree', { method: 'POST', body: JSON.stringify({ msa_text: msa_text ?? null, max_taxa, method }), signal }),
+  buildTree: (
+    msa_text?: string | null,
+    max_taxa = 60,
+    method: 'nj' | 'upgma' = 'nj',
+    wetlab_text?: string | null,
+    signal?: AbortSignal,
+  ) =>
+    apiJson<any>('/api/phylo/tree', {
+      method: 'POST',
+      body: JSON.stringify({ msa_text: msa_text ?? null, max_taxa, method, wetlab_text: wetlab_text ?? null }),
+      signal,
+    }),
+  ingestWetlabOverlay: (
+    body: { text: string; sequence_ids?: string[]; plate_map?: any },
+    signal?: AbortSignal,
+  ) => apiJson<any>('/api/msa/wetlab-overlay', { method: 'POST', body: JSON.stringify(body), signal }),
+  assembleMultipart: (
+    body: {
+      parts: Array<{ name: string; role: string; seq_type: 'dna' | 'protein'; sequence: string }>;
+      method: 'golden_gate_bsai' | 'golden_gate_bsmbi' | 'gibson';
+      host: string;
+      assembly_name: string;
+      gibson_overlap_bp?: number;
+      target_tm?: number;
+    },
+    signal?: AbortSignal,
+  ) => apiJson<any>('/api/cloning/multipart', { method: 'POST', body: JSON.stringify(body), signal }),
   evalPrimer: (sequence: string, signal?: AbortSignal) =>
     apiJson<any>('/api/cloning/primer-eval', { method: 'POST', body: JSON.stringify({ sequence }), signal }),
   designPrimers: (insert_dna: string, target_tm = 60.0, signal?: AbortSignal) =>

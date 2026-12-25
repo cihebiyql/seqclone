@@ -14,10 +14,17 @@ export function SeqCloneApp() {
   const [msaText, setMsaText] = useState('');
   const [msaData, setMsaData] = useState<any | null>(null);
   const [batchRes, setBatchRes] = useState<any | null>(null);
+  const [wetlabText, setWetlabText] = useState('');
+  const [wetlabOverlay, setWetlabOverlay] = useState<any | null>(null);
+  const [catalog, setCatalog] = useState<any | null>(null);
   const [initErr, setInitErr] = useState<string | null>(null);
 
   useEffect(() => {
     const ac = new AbortController();
+    seqcloneApi
+      .getCatalog(ac.signal)
+      .then(setCatalog)
+      .catch(() => {});
     seqcloneApi
       .getSample('sample_msa_vhh.fasta', ac.signal)
       .then((txt) => {
@@ -63,8 +70,8 @@ export function SeqCloneApp() {
             {(
               [
                 ['msa', Layers, lang === 'zh' ? 'MSA & ESPript' : 'MSA & ESPript'],
-                ['antibody', GitBranch, lang === 'zh' ? '抗体编号 & 进化树' : 'Antibody & Tree'],
-                ['cloning', Dna, lang === 'zh' ? '96/384 批量克隆' : 'Batch Cloning'],
+                ['antibody', GitBranch, lang === 'zh' ? '抗体胚系 & 进化树' : 'Antibody & Tree'],
+                ['cloning', Dna, lang === 'zh' ? '克隆 & 多片段组装' : 'Cloning & MoClo'],
                 ['plate', Grid3X3, lang === 'zh' ? '孔板 & Twist/IDT 下单' : 'Plate & Order'],
               ] as Array<[Tab, any, string]>
             ).map(([k, Icon, label]) => (
@@ -88,7 +95,7 @@ export function SeqCloneApp() {
         <div className="flex items-center gap-2.5">
           <span className="hidden lg:inline-flex items-center gap-1.5 text-[11px] font-medium text-[#4B4F58] px-2.5 py-1 rounded-full bg-white border border-black/8">
             <ShieldCheck className="w-3.5 h-3.5 text-[#0B7A56]" />
-            {lang === 'zh' ? '纯本地隐私沙箱 · 配套 FigMOL' : 'Local-First Sandbox · FigMOL Suite'}
+            {lang === 'zh' ? '纯本地隐私沙箱 · 配套 FigMOL / AssayLink' : 'Local-First · FigMOL / AssayLink'}
           </span>
           <button
             onClick={() => setLang((l) => (l === 'zh' ? 'en' : 'zh'))}
@@ -110,12 +117,27 @@ export function SeqCloneApp() {
             lang={lang}
             msaData={msaData}
             msaText={msaText}
+            wetlabOverlay={wetlabOverlay}
+            demoWetlabCsv={catalog?.demo_wetlab_csv || ''}
             onMsaTextChange={setMsaText}
             onMsaLoaded={setMsaData}
+            onWetlabLoaded={(rawTxt, mapped) => {
+              setWetlabText(rawTxt);
+              setWetlabOverlay(mapped);
+            }}
           />
         )}
-        {tab === 'antibody' && <AntibodyPhyloPanel lang={lang} msaText={msaText} />}
-        {tab === 'cloning' && <BatchCloningPanel lang={lang} batchRes={batchRes} onBatchCompleted={setBatchRes} />}
+        {tab === 'antibody' && (
+          <AntibodyPhyloPanel lang={lang} msaText={msaText} wetlabText={wetlabText} wetlabOverlay={wetlabOverlay} />
+        )}
+        {tab === 'cloning' && (
+          <BatchCloningPanel
+            lang={lang}
+            batchRes={batchRes}
+            multipartPreset={catalog?.multipart_preset || null}
+            onBatchCompleted={setBatchRes}
+          />
+        )}
         {tab === 'plate' && <PlateOrderPanel lang={lang} batchRes={batchRes} />}
       </main>
     </div>
