@@ -272,6 +272,110 @@ def assemble_multipart(
     )
 
 
+@app.command()
+def humanize(
+    sequence: str = typer.Argument(..., help="Murine / chimeric / camelid antibody amino acid sequence"),
+    name: str = typer.Option("Query_Ab", "--name", "-n"),
+    target_germline: str | None = typer.Option(None, "--germline", "-g", help="Optional target human germline allele"),
+    preserve_vhh_hallmarks: bool = typer.Option(True, "--preserve-vhh/--no-preserve-vhh"),
+    out_dir: Path | None = typer.Option(None, "--out-dir", "-o", help="Optional directory to write cloning FASTA & plan JSON"),
+) -> None:
+    """Generate 3-tier antibody humanization variants with Foote-Winter Vernier back-mutation analysis & cloning FASTA."""
+    eng = SeqCloneEngine()
+    plan = eng.humanize_antibody(
+        sequence=sequence,
+        name=name,
+        target_germline=target_germline,
+        preserve_vhh_hallmarks=preserve_vhh_hallmarks,
+    )
+    if out_dir is not None:
+        safe_dir = validate_safe_out_dir(out_dir)
+        safe_stem = validate_safe_stem(plan["name"])
+        fa_p = atomic_write_text(safe_dir, f"{safe_stem}_humanized.fasta", plan["cloning_fasta"])
+        js_p = atomic_write_text(safe_dir, f"{safe_stem}_humanization_plan.json", json.dumps(plan, indent=2, ensure_ascii=False) + "\n")
+        console.print(f"[green]Humanization FASTA & plan written:[/green] {fa_p}, {js_p}")
+    summary = {
+        "name": plan["name"],
+        "chain_type": plan["chain_type"],
+        "target_human_germline": plan["target_human_germline"],
+        "wt_humanness_pct": plan["wt"]["humanness_pct"],
+        "vernier_risk_count": plan["vernier_risk_count"],
+        "variants": [
+            {
+                "tier": v["tier"],
+                "mutations": v["mutation_count"],
+                "humanness_pct": v["humanness_pct"],
+                "delta": v["delta_humanness_pct"],
+                "cdr_preserved": v["cdr_100pct_preserved"],
+            }
+            for v in plan["variants"]
+        ],
+    }
+    console.print_json(json.dumps(summary, ensure_ascii=False))
+
+
+@app.command()
+def phylo(
+    msa_file: Path = typer.Argument(..., help="Input MSA file (.fasta / .a3m / .sto / .aln)"),
+    out_dir: Path = typer.Option(Path("./output"), "--out-dir", "-o"),
+    stem: str = typer.Option("seqclone_tree", "--stem"),
+    method: Literal["nj", "upgma"] = typer.Option("nj", "--method", "-m"),
+    max_taxa: int = typer.Option(60, "--max-taxa"),
+    bootstrap: int = typer.Option(50, "--bootstrap", "-b", help="Bootstrap resampling replicates (0..200)"),
+    wetlab_file: Path | None = typer.Option(None, "--wetlab", help="Optional AssayLink CSV/JSON wet-lab overlay"),
+) -> None:
+    """Build a vectorized NJ/UPGMA phylogram with optional Bootstrap support & wet-lab heatmap, exporting .nwk + .svg."""
+    safe_dir = validate_safe_out_dir(out_dir)
+    safe_stem = validate_safe_stem(stem)
+    eng = SeqCloneEngine()
+    msa_txt = msa_file.read_text(encoding="utf-8")
+    eng.run_msa(msa_txt)
+    if wetlab_file is not None:
+        eng.ingest_wetlab_overlay(wetlab_file.read_text(encoding="utf-8"))
+    tree = eng.build_tree(max_taxa=max_taxa, method=method, bootstrap_replicates=bootstrap)
+    nwk_p = atomic_write_text(safe_dir, f"{safe_stem}.nwk", tree["newick"] + "\n")
+    svg_p = atomic_write_text(safe_dir, f"{safe_stem}.svg", tree["svg"])
+    console.print(
+        f"[bold green]{tree['method']}[/bold green] ({tree['taxa_count']} taxa, bootstrap={tree['bootstrap']['replicates']}x, "
+        f"wetlab={tree['wetlab_matched_taxa']}) -> {nwk_p}, {svg_p}"
+    )
+
+
+@app.command("export-figmol-annotations")
+def export_figmol_annotations(
+    sequence: str = typer.Argument(..., help="Antibody/VHH sequence or path to MSA FASTA"),
+    out_dir: Path = typer.Option(Path("./output"), "--out-dir", "-o"),
+    stem: str = typer.Option("figmol_annotations", "--stem"),
+    chain: str = typer.Option("H", "--chain", "-c"),
+    auth_offset: int = typer.Option(0, "--auth-offset"),
+) -> None:
+    """Export SeqClone -> FigMOL 3D residue annotation bundle (.json + .csv) with CDR, Vernier, humanization & conservation."""
+    safe_dir = validate_safe_out_dir(out_dir)
+    safe_stem = validate_safe_stem(stem)
+    eng = SeqCloneEngine()
+    cand = Path(sequence)
+    if cand.exists() and cand.is_file():
+        msa_res = eng.run_msa(cand.read_text(encoding="utf-8"))
+        master_ungapped = msa_res["sequences"][0]["sequence"].replace("-", "").replace(".", "")
+        bundle = eng.export_figmol_annotations(
+            chain=chain, auth_seq_offset=auth_offset, construct_id=safe_stem, sequence=master_ungapped, include_msa=True
+        )
+    else:
+        bundle = eng.export_figmol_annotations(
+            chain=chain, auth_seq_offset=auth_offset, construct_id=safe_stem, sequence=sequence, include_msa=False
+        )
+    js_p = atomic_write_text(
+        safe_dir,
+        f"{safe_stem}.json",
+        json.dumps({k: v for k, v in bundle.items() if k != "annotations_csv"}, indent=2, ensure_ascii=False) + "\n",
+    )
+    csv_p = atomic_write_text(safe_dir, f"{safe_stem}.csv", bundle["annotations_csv"])
+    console.print(
+        f"[bold green]FigMOL annotation bundle exported[/bold green] ({bundle['residue_count']} residues, "
+        f"{len(bundle['figmol_custom_selections'])} selections) -> {js_p}, {csv_p}"
+    )
+
+
 @mcp_app.command("serve")
 def mcp_serve(transport: str = typer.Option("stdio", "--transport")) -> None:
     mcp = build_mcp_server()

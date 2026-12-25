@@ -139,12 +139,31 @@ class AntibodyRequest(_StrictModel):
     scheme: Literal["imgt", "chothia", "kabat"] = "imgt"
 
 
+class HumanizeRequest(_StrictModel):
+    sequence: str = Field(max_length=20_000)
+    name: str = Field(default="Query_Ab", max_length=64)
+    target_germline: str | None = Field(default=None, max_length=32)
+    preserve_vhh_hallmarks: bool = True
+
+
 class PhyloRequest(_StrictModel):
     msa_text: str | None = Field(default=None, max_length=20_000_000)
     max_taxa: int = Field(default=60, ge=2, le=200)
     method: Literal["nj", "upgma"] = "nj"
     wetlab_text: str | None = Field(default=None, max_length=10_000_000)
     plate_map: dict[str, Any] | None = None
+    bootstrap_replicates: int = Field(default=0, ge=0, le=200)
+    bootstrap_seed: int = Field(default=42, ge=0, le=1_000_000)
+
+
+class FigmolAnnotationsRequest(_StrictModel):
+    chain: str = Field(default="H", max_length=8)
+    auth_seq_offset: int = Field(default=0, ge=-10_000, le=100_000)
+    construct_id: str = Field(default="SeqClone_Query", max_length=64)
+    structure_path: str | None = Field(default=None, max_length=512)
+    sequence: str | None = Field(default=None, max_length=20_000)
+    include_msa: bool = True
+    include_humanization: bool = True
 
 
 class WetlabOverlayRequest(_StrictModel):
@@ -381,6 +400,24 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
         except Exception as exc:
             raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 
+    @app.post("/api/antibody/humanize")
+    def antibody_humanize(
+        req: HumanizeRequest,
+        x_seqclone_token: str | None = Header(default=None),
+        x_seqclone_session: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _verify(x_seqclone_token)
+        try:
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.humanize_antibody(
+                    sequence=req.sequence,
+                    name=req.name,
+                    target_germline=req.target_germline,
+                    preserve_vhh_hallmarks=req.preserve_vhh_hallmarks,
+                )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
+
     @app.post("/api/phylo/tree")
     def phylo_tree(
         req: PhyloRequest,
@@ -399,7 +436,33 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
                     wl_res = eng.ingest_wetlab_overlay(req.wetlab_text, sequence_ids=sids, plate_map=req.plate_map)
                     wl_by_taxon = wl_res["by_sequence_id"]
                 return eng.build_tree(
-                    msa_text=req.msa_text, max_taxa=req.max_taxa, method=req.method, wetlab_by_taxon=wl_by_taxon
+                    msa_text=req.msa_text,
+                    max_taxa=req.max_taxa,
+                    method=req.method,
+                    wetlab_by_taxon=wl_by_taxon,
+                    bootstrap_replicates=req.bootstrap_replicates,
+                    bootstrap_seed=req.bootstrap_seed,
+                )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
+
+    @app.post("/api/bridge/figmol-annotations")
+    def bridge_figmol_annotations(
+        req: FigmolAnnotationsRequest,
+        x_seqclone_token: str | None = Header(default=None),
+        x_seqclone_session: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _verify(x_seqclone_token)
+        try:
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.export_figmol_annotations(
+                    chain=req.chain,
+                    auth_seq_offset=req.auth_seq_offset,
+                    construct_id=req.construct_id,
+                    structure_path=req.structure_path,
+                    sequence=req.sequence,
+                    include_msa=req.include_msa,
+                    include_humanization=req.include_humanization,
                 )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc

@@ -229,58 +229,71 @@ def analyze_msa(
         n_seq, aln_len
     )
 
-    consensus_chars: list[str] = []
-    conservation: list[float] = []
-    shannon_entropy: list[float] = []
-    gap_fraction: list[float] = []
-    espript_class: list[str] = []
-
     gap_code = ord("-")
     dot_code = ord(".")
-    group_lut = np.full(128, -1, dtype=np.int16)
-    for aa, gid in AA_TO_GROUP.items():
-        group_lut[ord(aa)] = gid
+    is_gap_mat = (mat == gap_code) | (mat == dot_code)
+    gap_cnt_arr = np.sum(is_gap_mat, axis=0)
+    non_gap_cnt_arr = n_seq - gap_cnt_arr
+    gap_frac_arr = gap_cnt_arr.astype(np.float64) / float(n_seq)
+
+    # Fully vectorized ASCII symbol count matrix (only over present non-gap byte values <= 127)
+    present_codes = [int(c) for c in np.unique(mat) if int(c) not in (gap_code, dot_code) and int(c) < 128]
+    if present_codes:
+        sym_counts = np.vstack([(mat == code).sum(axis=0, dtype=np.int32) for code in present_codes])
+        top_row_idx = np.argmax(sym_counts, axis=0)
+        top_count_arr = sym_counts[top_row_idx, np.arange(aln_len)]
+        code_lut = np.array(present_codes, dtype=np.int32)
+        top_code_arr = code_lut[top_row_idx]
+
+        # Vectorized normalized Shannon entropy clamped to [0, 1]
+        denom_ng = np.maximum(1, non_gap_cnt_arr).astype(np.float64)
+        probs = sym_counts.astype(np.float64) / denom_ng[None, :]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            logp = np.where(probs > 0.0, np.log2(probs), 0.0)
+        ent_arr = np.minimum(1.0, -np.sum(probs * logp, axis=0) / math.log2(20.0))
+        ent_arr = np.where(non_gap_cnt_arr > 0, ent_arr, 0.0)
+
+        # Vectorized Risler physicochemical similarity group maxima
+        n_groups = len(SIMILARITY_GROUPS)
+        grp_counts = np.zeros((n_groups, aln_len), dtype=np.int32)
+        has_any_grp = np.zeros(aln_len, dtype=bool)
+        for row_i, code in enumerate(present_codes):
+            gid = AA_TO_GROUP.get(chr(code))
+            if gid is not None:
+                grp_counts[gid] += sym_counts[row_i]
+                has_any_grp |= sym_counts[row_i] > 0
+        grp_max_arr = np.max(grp_counts, axis=0).astype(np.float64) / float(n_seq)
+    else:
+        top_count_arr = np.zeros(aln_len, dtype=np.int32)
+        top_code_arr = np.full(aln_len, gap_code, dtype=np.int32)
+        ent_arr = np.zeros(aln_len, dtype=np.float64)
+        grp_max_arr = np.zeros(aln_len, dtype=np.float64)
+        has_any_grp = np.zeros(aln_len, dtype=bool)
+
+    top_freq_arr = top_count_arr.astype(np.float64) / float(n_seq)
+    top_nongap_freq_arr = top_count_arr.astype(np.float64) / np.maximum(1, non_gap_cnt_arr).astype(np.float64)
+    grp_sim_arr = np.where(has_any_grp, grp_max_arr, top_freq_arr)
+
+    consensus_chars: list[str] = []
+    conservation: list[float] = [round(float(v), 3) for v in np.where(non_gap_cnt_arr > 0, top_freq_arr, 0.0)]
+    shannon_entropy: list[float] = [round(float(v), 3) for v in ent_arr]
+    gap_fraction: list[float] = [round(float(v), 3) for v in gap_frac_arr]
+    espript_class: list[str] = []
 
     for col_i in range(aln_len):
-        col = mat[:, col_i]
-        is_gap = (col == gap_code) | (col == dot_code)
-        g_cnt = int(np.sum(is_gap))
-        g_frac = g_cnt / float(n_seq)
-        gap_fraction.append(round(g_frac, 3))
-        non_gap = col[~is_gap]
-        if len(non_gap) == 0:
+        if int(non_gap_cnt_arr[col_i]) == 0:
             consensus_chars.append("-")
-            conservation.append(0.0)
-            shannon_entropy.append(0.0)
             espript_class.append("none")
             continue
-
-        vals, counts = np.unique(non_gap, return_counts=True)
-        top_idx = int(np.argmax(counts))
-        top_char = chr(int(vals[top_idx]))
-        top_count = int(counts[top_idx])
-        top_freq = float(top_count) / float(n_seq)
-        top_nongap_freq = float(top_count) / float(len(non_gap))
-
-        probs = counts.astype(float) / float(len(non_gap))
-        ent = min(1.0, float(-np.sum(probs * np.log2(probs))) / math.log2(20.0))
-        shannon_entropy.append(round(ent, 3))
-
-        safe_codes = np.minimum(non_gap, 127)
-        g_ids = group_lut[safe_codes]
-        valid_g = g_ids[g_ids >= 0]
-        if len(valid_g) > 0:
-            _, g_counts = np.unique(valid_g, return_counts=True)
-            grp_sim = float(np.max(g_counts)) / float(n_seq)
-        else:
-            grp_sim = top_freq
-
-        consensus_chars.append(top_char if top_freq >= 0.35 else top_char.lower())
-        conservation.append(round(top_freq, 3))
-
-        if top_count == n_seq and g_cnt == 0:
+        tc = chr(int(top_code_arr[col_i]))
+        tf = float(top_freq_arr[col_i])
+        gf = float(gap_frac_arr[col_i])
+        consensus_chars.append(tc if tf >= 0.35 else tc.lower())
+        if int(top_count_arr[col_i]) == n_seq and int(gap_cnt_arr[col_i]) == 0:
             espript_class.append("strict")
-        elif (grp_sim >= similarity_threshold and g_frac <= 0.25) or (top_nongap_freq >= 0.85 and g_frac <= 0.15):
+        elif (float(grp_sim_arr[col_i]) >= similarity_threshold and gf <= 0.25) or (
+            float(top_nongap_freq_arr[col_i]) >= 0.85 and gf <= 0.15
+        ):
             espript_class.append("similar")
         else:
             espript_class.append("none")

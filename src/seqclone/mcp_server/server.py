@@ -216,6 +216,47 @@ def build_mcp_server(default_engine: SeqCloneEngine | None = None) -> MCPServer:
         }
 
     @mcp.tool()
+    def humanize_antibody(
+        sequence: str,
+        name: str = "Query_Ab",
+        target_germline: str | None = None,
+        preserve_vhh_hallmarks: bool = True,
+        out_dir: str | None = None,
+        stem: str = "humanization_panel",
+    ) -> dict[str, Any]:
+        """Generate 3-tier antibody/VHH humanization variants with Foote-Winter Vernier back-mutation analysis & cloning FASTA."""
+        if len(sequence) > 20_000:
+            raise ValueError("Antibody sequence exceeds 20,000 character cap.")
+        with lock:
+            plan = eng.humanize_antibody(
+                sequence=sequence,
+                name=name,
+                target_germline=target_germline,
+                preserve_vhh_hallmarks=preserve_vhh_hallmarks,
+            )
+        files: dict[str, str] = {}
+        if out_dir:
+            safe_dir = validate_safe_out_dir(out_dir)
+            safe_stem = validate_safe_stem(stem)
+            fa_p = atomic_write_text(safe_dir, f"{safe_stem}.fasta", plan["cloning_fasta"])
+            js_p = atomic_write_text(
+                safe_dir, f"{safe_stem}_plan.json", json.dumps(plan, indent=2, ensure_ascii=False) + "\n"
+            )
+            files = {"cloning_fasta": str(fa_p), "plan_json": str(js_p)}
+        return {
+            "name": plan["name"],
+            "chain_type": plan["chain_type"],
+            "target_human_germline": plan["target_human_germline"],
+            "wt_humanness_pct": plan["wt"]["humanness_pct"],
+            "total_framework_diffs": plan["total_framework_diffs"],
+            "vernier_risk_count": plan["vernier_risk_count"],
+            "vhh_hallmark_diff_count": plan["vhh_hallmark_diff_count"],
+            "variants": plan["variants"],
+            "cloning_fasta": plan["cloning_fasta"],
+            "exported_files": files,
+        }
+
+    @mcp.tool()
     def figmol_deep_link(chain: str, residue_seq: int, structure_path: str | None = None) -> dict[str, Any]:
         """Generate deep link & FigMOL MCP call to highlight a sequence residue in FigMOL Studio 3D."""
         return eng.figmol_link(chain=chain, residue_seq=residue_seq, structure_path=structure_path)

@@ -18,6 +18,8 @@ from seqclone.science.cloning import (
     clone_batch_from_fasta,
     detect_cloning_backends,
 )
+from seqclone.science.figmol_bridge import build_figmol_annotation_bundle
+from seqclone.science.humanization import advise_humanization
 from seqclone.science.msa import analyze_msa, build_figmol_3d_deep_link, generate_benchmark_msa_fasta
 from seqclone.science.multipart import BISPECIFIC_VHH_FC_PRESET, assemble_multipart_construct
 from seqclone.science.phylo import build_upgma_tree
@@ -143,6 +145,8 @@ class SeqCloneEngine:
         self.last_wetlab: dict[str, Any] | None = None
         self.last_wetlab_msa_fp: str = ""
         self.last_multipart: dict[str, Any] | None = None
+        self.last_antibody: dict[str, Any] | None = None
+        self.last_humanization: dict[str, Any] | None = None
 
     def catalog_info(self) -> dict[str, Any]:
         return {
@@ -233,7 +237,25 @@ class SeqCloneEngine:
         )
 
     def number_antibody(self, sequence: str, scheme: Literal["imgt", "chothia", "kabat"] = "imgt") -> dict[str, Any]:
-        return number_antibody_sequence(sequence, scheme=scheme)
+        res = number_antibody_sequence(sequence, scheme=scheme)
+        self.last_antibody = res
+        return res
+
+    def humanize_antibody(
+        self,
+        sequence: str,
+        name: str = "Query_Ab",
+        target_germline: str | None = None,
+        preserve_vhh_hallmarks: bool = True,
+    ) -> dict[str, Any]:
+        res = advise_humanization(
+            sequence=sequence,
+            name=name,
+            target_germline=target_germline,
+            preserve_vhh_hallmarks=preserve_vhh_hallmarks,
+        )
+        self.last_humanization = res
+        return res
 
     def build_tree(
         self,
@@ -241,6 +263,8 @@ class SeqCloneEngine:
         max_taxa: int = 60,
         method: Literal["nj", "upgma"] = "nj",
         wetlab_by_taxon: dict[str, dict[str, Any]] | None = None,
+        bootstrap_replicates: int = 0,
+        bootstrap_seed: int = 42,
     ) -> dict[str, Any]:
         src = msa_text if msa_text is not None else self.last_msa_text
         if not src:
@@ -255,7 +279,49 @@ class SeqCloneEngine:
                 if (self.last_wetlab is not None and self.last_wetlab_msa_fp == src_fp and src_fp != "")
                 else None
             )
-        return build_upgma_tree(src, max_taxa=max_taxa, method=method, wetlab_by_taxon=wl)
+        return build_upgma_tree(
+            src,
+            max_taxa=max_taxa,
+            method=method,
+            wetlab_by_taxon=wl,
+            bootstrap_replicates=bootstrap_replicates,
+            bootstrap_seed=bootstrap_seed,
+        )
+
+    def export_figmol_annotations(
+        self,
+        chain: str = "H",
+        auth_seq_offset: int = 0,
+        construct_id: str = "SeqClone_Query",
+        structure_path: str | None = None,
+        sequence: str | None = None,
+        include_msa: bool = True,
+        include_humanization: bool = True,
+    ) -> dict[str, Any]:
+        ab_res = self.last_antibody
+        hum_res = self.last_humanization if include_humanization else None
+        if sequence and sequence.strip():
+            ab_res = number_antibody_sequence(sequence, scheme="imgt")
+            if include_humanization and ab_res.get("is_antibody"):
+                hum_res = advise_humanization(sequence, name=construct_id)
+        wl_rec = None
+        if self.last_wetlab:
+            by_sid = self.last_wetlab.get("by_sequence_id") or {}
+            wl_rec = by_sid.get(construct_id) or (
+                by_sid.get(str(self.last_msa["sequences"][0]["id"]))
+                if (self.last_msa and self.last_msa.get("sequences"))
+                else None
+            )
+        return build_figmol_annotation_bundle(
+            chain=chain,
+            auth_seq_offset=auth_seq_offset,
+            construct_id=construct_id,
+            structure_path=structure_path,
+            msa_analysis=self.last_msa if include_msa else None,
+            antibody_result=ab_res,
+            humanization_plan=hum_res,
+            wetlab_record=wl_rec,
+        )
 
     def ingest_wetlab_overlay(
         self,
