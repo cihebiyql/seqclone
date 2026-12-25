@@ -21,6 +21,7 @@ web/dist/
 # Local environment secrets, test outputs & scratch
 .env
 .env.*
+.local/
 output/
 .omx/
 .DS_Store
