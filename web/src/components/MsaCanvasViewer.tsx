@@ -163,7 +163,32 @@ export function MsaCanvasViewer({
     return Math.min(376, Math.max(176, 46 + nRows * 18 + 14));
   }, [msaData]);
 
+  const visCols = useMemo(() => Math.max(1, Math.floor((canvasWidth - labelW) / 14)), [canvasWidth, labelW]);
+  const visRows = useMemo(() => Math.max(1, Math.floor((dynamicCanvasH - 46) / 18)), [dynamicCanvasH]);
+  const maxScrollRow = useMemo(
+    () => Math.max(0, (msaData?.sequences?.length ?? 1) - visRows),
+    [msaData, visRows],
+  );
+  const maxScrollCol = useMemo(
+    () => Math.max(0, (msaData?.alignment_length ?? 0) - visCols),
+    [msaData, visCols],
+  );
+  const cdrByMaster = useMemo(() => {
+    const m = new Map<number, string>();
+    const cdrs = msaData?.tracks?.cdrs ?? [];
+    for (const c of cdrs) {
+      for (let p = c.start; p <= c.end; p++) m.set(p, c.name);
+    }
+    return m;
+  }, [msaData]);
+
+  useEffect(() => {
+    setScrollRow((r) => Math.min(r, maxScrollRow));
+    setScrollCol((c) => Math.min(c, maxScrollCol));
+  }, [maxScrollRow, maxScrollCol]);
+
   // Virtualized 60fps HTML5 Canvas MSA renderer + Wet-Lab AssayLink heatmap sidebar
+  // Avoids reallocating the GPU backing store on scroll frames (only resizes when W/H/dpr changes).
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !msaData) return;
@@ -173,8 +198,12 @@ export function MsaCanvasViewer({
     const dpr = window.devicePixelRatio || 1;
     const W = canvasWidth;
     const H = dynamicCanvasH;
-    canvas.width = Math.round(W * dpr);
-    canvas.height = Math.round(H * dpr);
+    const targetW = Math.round(W * dpr);
+    const targetH = Math.round(H * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     ctx.fillStyle = '#FFFFFF';
@@ -183,19 +212,11 @@ export function MsaCanvasViewer({
     const cellW = 14;
     const rowH = 18;
     const topBarH = 46;
-    const visCols = Math.max(1, Math.floor((W - labelW) / cellW));
-    const visRows = Math.max(1, Math.floor((H - topBarH) / rowH));
     const seqs = msaData.sequences ?? [];
     const espCls = msaData.espript_class ?? [];
     const esmc = msaData.tracks?.esmc_conservation ?? [];
-    const cdrs = msaData.tracks?.cdrs ?? [];
     const masterPos = msaData.master_seq_positions ?? [];
     const wlMap: Record<string, any> = wetlabOverlay?.by_sequence_id ?? {};
-
-    const cdrByMaster = new Map<number, string>();
-    for (const c of cdrs) {
-      for (let p = c.start; p <= c.end; p++) cdrByMaster.set(p, c.name);
-    }
 
     ctx.fillStyle = '#FAF9F5';
     ctx.fillRect(0, 0, W, topBarH);
@@ -312,7 +333,7 @@ export function MsaCanvasViewer({
         ctx.fillText(ch, x + 3, y + 13);
       }
     }
-  }, [msaData, scheme, scrollRow, scrollCol, canvasWidth, dynamicCanvasH, wetlabOverlay, hasWetlab, labelW]);
+  }, [msaData, scheme, scrollRow, scrollCol, canvasWidth, dynamicCanvasH, wetlabOverlay, hasWetlab, labelW, visCols, visRows, cdrByMaster]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -320,14 +341,14 @@ export function MsaCanvasViewer({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       if (e.shiftKey) {
-        setScrollCol((c) => Math.max(0, Math.min(Math.max(0, msaData.alignment_length - 20), c + (e.deltaY > 0 ? 6 : -6))));
+        setScrollCol((c) => Math.max(0, Math.min(maxScrollCol, c + (e.deltaY > 0 ? 6 : -6))));
       } else {
-        setScrollRow((r) => Math.max(0, Math.min(Math.max(0, (msaData.sequences?.length ?? 1) - 18), r + (e.deltaY > 0 ? 15 : -15))));
+        setScrollRow((r) => Math.max(0, Math.min(maxScrollRow, r + (e.deltaY > 0 ? 15 : -15))));
       }
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', onWheel);
-  }, [msaData]);
+  }, [msaData, maxScrollCol, maxScrollRow]);
 
   const handleCanvasMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!hasWetlab || !msaData || !canvasRef.current) return;
@@ -444,6 +465,7 @@ export function MsaCanvasViewer({
         </div>
 
         <textarea
+          data-testid="msa-textarea"
           value={msaText}
           onChange={(e) => onMsaTextChange(e.target.value)}
           rows={4}
@@ -551,6 +573,7 @@ export function MsaCanvasViewer({
 
           <div ref={stageRef} className="w-full">
             <canvas
+              data-testid="msa-canvas"
               ref={canvasRef}
               onClick={handleCanvasClick}
               onMouseMove={handleCanvasMove}
@@ -587,20 +610,22 @@ export function MsaCanvasViewer({
               <label className="flex items-center gap-1.5">
                 Row:
                 <input
+                  data-testid="msa-scroll-row"
                   type="range"
                   min={0}
-                  max={Math.max(0, (msaData.sequences?.length ?? 1) - 18)}
-                  value={scrollRow}
+                  max={maxScrollRow}
+                  value={Math.min(scrollRow, maxScrollRow)}
                   onChange={(e) => setScrollRow(Number(e.target.value))}
                 />
               </label>
               <label className="flex items-center gap-1.5">
                 Col:
                 <input
+                  data-testid="msa-scroll-col"
                   type="range"
                   min={0}
-                  max={Math.max(0, msaData.alignment_length - 20)}
-                  value={scrollCol}
+                  max={maxScrollCol}
+                  value={Math.min(scrollCol, maxScrollCol)}
                   onChange={(e) => setScrollCol(Number(e.target.value))}
                 />
               </label>

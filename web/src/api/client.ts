@@ -150,6 +150,38 @@ export const seqcloneApi = {
     }
     return await resp.json();
   },
+  getSangerDemo: (signal?: AbortSignal) => apiJson<any>('/api/cloning/sanger-demo', { signal }),
+  parseAb1: async (file: File, qCutoff = 20, signal?: AbortSignal): Promise<any> => {
+    const fd = new FormData();
+    fd.append('file', file);
+    const resp = await fetch(`/api/cloning/parse-ab1?q_cutoff=${encodeURIComponent(String(qCutoff))}`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: fd,
+      signal,
+    });
+    if (!resp.ok) {
+      const txt = await resp.text();
+      try {
+        throw new Error(JSON.parse(txt).detail || txt);
+      } catch {
+        throw new Error(txt || `HTTP ${resp.status}`);
+      }
+    }
+    return await resp.json();
+  },
+  verifySanger: (
+    body: {
+      reads_text?: string | null;
+      reads?: any[] | null;
+      expected_constructs?: any[] | null;
+      expected_text?: string | null;
+      plate_format?: 96 | 384;
+      plate_name?: string;
+      q_cutoff?: number;
+    },
+    signal?: AbortSignal,
+  ) => apiJson<any>('/api/cloning/verify-sanger', { method: 'POST', body: JSON.stringify(body), signal }),
   orderPlate: (
     body: {
       plate_format: 96 | 384;

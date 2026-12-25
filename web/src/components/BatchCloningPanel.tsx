@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Dna, Download, Layers, Plus, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Dna, Download, FileCheck2, Layers, Plus, Trash2, Upload } from 'lucide-react';
 import { seqcloneApi } from '../api/client';
 import { safeDownloadBlob, sanitizeSvgMarkup } from '../utils/safeSvg';
 
@@ -43,7 +43,7 @@ const FALLBACK_PRESET: Array<{ name: string; role: string; seq_type: 'dna' | 'pr
 ];
 
 export function BatchCloningPanel({ lang, batchRes, relayFasta, multipartPreset, onBatchCompleted }: Props) {
-  const [mode, setMode] = useState<'batch' | 'multipart'>('batch');
+  const [mode, setMode] = useState<'batch' | 'multipart' | 'sanger'>('batch');
   const [fasta, setFasta] = useState('');
   const [host, setHost] = useState('e_coli');
   const [vectorId, setVectorId] = useState('pET28a_gg');
@@ -62,6 +62,16 @@ export function BatchCloningPanel({ lang, batchRes, relayFasta, multipartPreset,
     multipartPreset ?? FALLBACK_PRESET,
   );
   const [mpRes, setMpRes] = useState<any | null>(null);
+
+  // Sanger Sequencing Clone Verification QC state (96/384-well + .ab1)
+  const [sangerPlateName, setSangerPlateName] = useState('VHH_Sanger_QC_96');
+  const [sangerFormat, setSangerFormat] = useState<96 | 384>(96);
+  const [sangerQCutoff, setSangerQCutoff] = useState(20);
+  const [sangerExpectedText, setSangerExpectedText] = useState('');
+  const [sangerReadsText, setSangerReadsText] = useState('');
+  const [sangerAb1Reads, setSangerAb1Reads] = useState<any[]>([]);
+  const [sangerUseBatchRef, setSangerUseBatchRef] = useState(false);
+  const [sangerRes, setSangerRes] = useState<any | null>(null);
 
   const reqIdRef = useRef(0);
 
@@ -128,12 +138,86 @@ export function BatchCloningPanel({ lang, batchRes, relayFasta, multipartPreset,
     }
   };
 
+  const runSangerVerify = async (opts?: {
+    readsText?: string;
+    expectedText?: string;
+    expectedConstructs?: any[];
+    ab1Reads?: any[];
+    plateName?: string;
+  }) => {
+    const useReadsTxt = (opts?.readsText ?? sangerReadsText).trim();
+    const useAb1 = opts?.ab1Reads ?? sangerAb1Reads;
+    if (!useReadsTxt && useAb1.length === 0) {
+      setErr(lang === 'zh' ? '请先载入示例、粘贴 FASTA/FASTQ 或上传 .ab1 文件' : 'Provide FASTA/FASTQ reads or upload .ab1 files.');
+      return;
+    }
+    const reqId = ++reqIdRef.current;
+    setBusy(true);
+    setErr(null);
+    try {
+      const payload: any = {
+        reads_text: useReadsTxt || null,
+        reads: useAb1.length > 0 ? useAb1.map(({ read_id, well, construct_id, sequence, phred, mean_phred_q, source_format }) => ({
+          read_id,
+          well: well ?? null,
+          construct_id: construct_id ?? null,
+          sequence,
+          phred: phred ?? null,
+          mean_phred_q: mean_phred_q ?? null,
+          source_format: source_format ?? null,
+        })) : null,
+        plate_format: sangerFormat,
+        plate_name: opts?.plateName ?? sangerPlateName,
+        q_cutoff: sangerQCutoff,
+      };
+      if (opts?.expectedConstructs) {
+        payload.expected_constructs = opts.expectedConstructs;
+      } else if (!sangerUseBatchRef && (opts?.expectedText ?? sangerExpectedText).trim()) {
+        payload.expected_text = (opts?.expectedText ?? sangerExpectedText).trim();
+      }
+      const res = await seqcloneApi.verifySanger(payload);
+      if (reqId !== reqIdRef.current) return;
+      setSangerRes(res);
+    } catch (e: any) {
+      if (reqId === reqIdRef.current) setErr(e?.message || 'Sanger clone verification failed');
+    } finally {
+      if (reqId === reqIdRef.current) setBusy(false);
+    }
+  };
+
+  const loadSangerDemo = async () => {
+    const reqId = ++reqIdRef.current;
+    setBusy(true);
+    setErr(null);
+    try {
+      const demo = await seqcloneApi.getSangerDemo();
+      if (reqId !== reqIdRef.current) return;
+      const expJson = JSON.stringify(demo.expected_constructs, null, 2);
+      setSangerPlateName(demo.plate_name || 'VHH_Sanger_Demo_96');
+      setSangerUseBatchRef(false);
+      setSangerExpectedText(expJson);
+      setSangerReadsText(demo.reads_fasta || '');
+      setSangerAb1Reads([]);
+      await runSangerVerify({
+        readsText: demo.reads_fasta || '',
+        expectedConstructs: demo.expected_constructs,
+        ab1Reads: [],
+        plateName: demo.plate_name || 'VHH_Sanger_Demo_96',
+      });
+    } catch (e: any) {
+      if (reqId === reqIdRef.current) setErr(e?.message || 'Failed to load Sanger demo');
+    } finally {
+      if (reqId === reqIdRef.current) setBusy(false);
+    }
+  };
+
   const activeConstruct = batchRes?.constructs?.[selectedIdx] ?? null;
   const safePlasmidSvg = useMemo(
     () => (activeConstruct?.plasmid_svg ? sanitizeSvgMarkup(activeConstruct.plasmid_svg) : ''),
     [activeConstruct],
   );
   const safeMpSvg = useMemo(() => (mpRes?.plasmid_svg ? sanitizeSvgMarkup(mpRes.plasmid_svg) : ''), [mpRes]);
+  const safeSangerSvg = useMemo(() => (sangerRes?.plate_svg ? sanitizeSvgMarkup(sangerRes.plate_svg) : ''), [sangerRes]);
 
   const downloadAllGenbank = () => {
     if (!batchRes?.constructs?.length) return;
@@ -167,6 +251,18 @@ export function BatchCloningPanel({ lang, batchRes, relayFasta, multipartPreset,
         >
           <Layers className="w-3.5 h-3.5" />
           {lang === 'zh' ? '3–6 片段多片段无缝组装 (MoClo / Gibson 双抗)' : '3–6 Part MoClo / Gibson Bispecific'}
+        </button>
+        <button
+          data-testid="subtab-sanger"
+          onClick={() => setMode('sanger')}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer inline-flex items-center gap-1.5 ${
+            mode === 'sanger'
+              ? 'bg-[#0B7A56] text-white border-[#0B7A56]'
+              : 'bg-white text-[#4B4F58] border-black/10 hover:bg-[#F1EFE9]'
+          }`}
+        >
+          <FileCheck2 className="w-3.5 h-3.5" />
+          {lang === 'zh' ? 'Sanger 测序回验 QC (96 孔板 / .ab1)' : 'Sanger Clone QC (96-Well / .ab1)'}
         </button>
       </div>
 
@@ -395,7 +491,7 @@ export function BatchCloningPanel({ lang, batchRes, relayFasta, multipartPreset,
             </div>
           )}
         </>
-      ) : (
+      ) : mode === 'multipart' ? (
         /* Multi-Part Seamless Assembly Studio (3-6 parts: MoClo Potapov 4-nt Fidelity + Gibson Cross-Annealing QC) */
         <div className="space-y-4">
           <div className="sc-card p-4 space-y-3">
@@ -584,6 +680,351 @@ export function BatchCloningPanel({ lang, batchRes, relayFasta, multipartPreset,
                     dangerouslySetInnerHTML={{ __html: safeMpSvg }}
                   />
                 )}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        /* Sanger Sequencing Clone Verification QC Studio (ABIF .ab1 + FASTA/FASTQ, 96/384-Well Plate Heatmap) */
+        <div className="space-y-4">
+          <div className="sc-card p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileCheck2 className="w-4 h-4 text-[#0B7A56]" />
+                <h2 className="text-sm font-bold text-[#141518]">
+                  {lang === 'zh'
+                    ? 'Sanger 测序克隆回验 QC · 净室 MIT ABIF `.ab1` 解析 · 双端拼接共识 · IMGT 突变注释'
+                    : 'Sanger Clone Verification QC · Clean-Room MIT ABIF `.ab1` Parser · Dual-Read Consensus & IMGT'}
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  data-testid="btn-load-sanger-demo"
+                  disabled={busy}
+                  onClick={() => void loadSangerDemo()}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#0B7A56] border border-emerald-200/80 text-xs font-semibold cursor-pointer transition"
+                >
+                  {lang === 'zh' ? '载入 8 孔 VHH 验板示例' : 'Load 8-Well VHH QC Demo'}
+                </button>
+                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 bg-white hover:bg-[#F1EFE9] text-xs font-semibold text-[#141518] cursor-pointer transition">
+                  <Upload className="w-3.5 h-3.5" /> {lang === 'zh' ? '上传 .ab1 / FASTQ / FASTA' : 'Upload .ab1 / FASTQ / FASTA'}
+                  <input
+                    type="file"
+                    accept=".ab1,.fastq,.fq,.fasta,.fa,.fna,.seq,.json,.txt"
+                    multiple
+                    className="hidden"
+                    onChange={async (e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      e.target.value = '';
+                      if (!files.length) return;
+                      const reqId = ++reqIdRef.current;
+                      setErr(null);
+                      setBusy(true);
+                      try {
+                        const newAb1: any[] = [];
+                        const textParts: string[] = [];
+                        for (const f of files) {
+                          if (reqId !== reqIdRef.current) return;
+                          if (f.name.toLowerCase().endsWith('.ab1')) {
+                            newAb1.push(await seqcloneApi.parseAb1(f, sangerQCutoff));
+                          } else {
+                            textParts.push(await f.text());
+                          }
+                        }
+                        if (reqId !== reqIdRef.current) return;
+                        if (newAb1.length > 0) setSangerAb1Reads((prev) => [...prev, ...newAb1]);
+                        if (textParts.length > 0) {
+                          setSangerReadsText((prev) => [prev.trim(), ...textParts.map((t) => t.trim())].filter(Boolean).join('\n'));
+                        }
+                      } catch (ex: any) {
+                        if (reqId === reqIdRef.current) setErr(ex?.message || 'Failed to parse uploaded sequencing file(s)');
+                      } finally {
+                        if (reqId === reqIdRef.current) setBusy(false);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2 text-xs items-center">
+              <input
+                value={sangerPlateName}
+                onChange={(e) => setSangerPlateName(e.target.value)}
+                placeholder="Plate Name"
+                className="md:col-span-3 sc-input px-2.5 py-1.5 font-semibold"
+              />
+              <select
+                value={sangerFormat}
+                onChange={(e) => setSangerFormat(Number(e.target.value) as 96 | 384)}
+                className="md:col-span-2 sc-select px-2 py-1.5 font-medium"
+              >
+                <option value={96}>96-Well (A1–H12)</option>
+                <option value={384}>384-Well (A1–P24)</option>
+              </select>
+              <label className="md:col-span-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#4B4F58]">
+                Mott Q≥
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={sangerQCutoff}
+                  onChange={(e) => setSangerQCutoff(Math.max(0, Math.min(60, Number(e.target.value) || 0)))}
+                  className="w-16 sc-input px-2 py-1 font-mono"
+                />
+              </label>
+              <label className="md:col-span-3 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#4B4F58] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sangerUseBatchRef}
+                  disabled={!batchRes}
+                  onChange={(e) => setSangerUseBatchRef(e.target.checked)}
+                />
+                {lang === 'zh'
+                  ? `沿用当前批量克隆 ORF (${batchRes?.count ?? 0})`
+                  : `Use current Batch ORFs (${batchRes?.count ?? 0})`}
+              </label>
+              <button
+                data-testid="btn-run-sanger-qc"
+                disabled={busy}
+                onClick={() => void runSangerVerify()}
+                className="md:col-span-2 px-3 py-1.5 rounded-lg bg-[#0B7A56] hover:bg-[#086244] text-white font-semibold cursor-pointer transition"
+              >
+                {busy ? (lang === 'zh' ? '比对中…' : 'Verifying…') : lang === 'zh' ? '运行克隆验板 QC' : 'Verify Clones'}
+              </button>
+            </div>
+
+            {sangerAb1Reads.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[11px]">
+                <span className="font-bold text-[#0B7A56]">
+                  {lang === 'zh' ? `已解析 ${sangerAb1Reads.length} 条 .ab1 峰图：` : `Parsed ${sangerAb1Reads.length} .ab1 reads:`}
+                </span>
+                {sangerAb1Reads.map((r, i) => (
+                  <span key={i} className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 font-mono text-[10px]">
+                    {r.read_id} ({r.well || 'no-well'}, {r.trimmed_length_bp ?? r.sequence?.length ?? 0}bp, Q{r.mean_phred_q ?? '-'})
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setSangerAb1Reads([])}
+                  className="ml-auto text-[#C21E43] font-semibold hover:underline cursor-pointer"
+                >
+                  {lang === 'zh' ? '清空 .ab1' : 'Clear .ab1'}
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-[#4B4F58]">
+                  {lang === 'zh' ? '预期构体 ORF DNA (JSON 或 >Well|ID DNA FASTA)' : 'Expected Construct ORFs (JSON or >Well|ID DNA FASTA)'}
+                </label>
+                <textarea
+                  value={sangerExpectedText}
+                  disabled={sangerUseBatchRef}
+                  onChange={(e) => setSangerExpectedText(e.target.value)}
+                  rows={4}
+                  placeholder='[{"well":"A1","construct_id":"VHH_01","cds_dna":"ATG..."}] or >A1|VHH_01'
+                  className="w-full p-2 sc-input font-mono text-[10.5px] disabled:opacity-50"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-[#4B4F58]">
+                  {lang === 'zh' ? 'Sanger 测序读段 (FASTA / FASTQ Phred+33 / JSON)' : 'Sanger Reads (FASTA / FASTQ Phred+33 / JSON)'}
+                </label>
+                <textarea
+                  value={sangerReadsText}
+                  onChange={(e) => setSangerReadsText(e.target.value)}
+                  rows={4}
+                  placeholder=">A1_VHH_01_Fwd&#10;ACGT...&#10;>A1_VHH_01_Rev&#10;TGCA..."
+                  className="w-full p-2 sc-input font-mono text-[10.5px]"
+                />
+              </div>
+            </div>
+            {err && <p className="text-xs text-[#C21E43] font-semibold">{err}</p>}
+          </div>
+
+          {sangerRes && (
+            <div className="space-y-4">
+              {/* Summary KPI strip */}
+              <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5 text-xs tabular-nums">
+                <div className="sc-card p-3">
+                  <div className="text-[10px] font-semibold text-[#767A86] uppercase">Usable Pass Rate</div>
+                  <div className="text-lg font-extrabold text-[#0B7A56] mt-0.5">
+                    {sangerRes.pass_rate_pct}%
+                  </div>
+                  <div className="text-[10.5px] text-[#4B4F58]">
+                    {sangerRes.usable_clones}/{sangerRes.clones_verified} clones · {sangerRes.constructs_with_usable_clone}/{sangerRes.total_constructs_tested} constructs
+                  </div>
+                </div>
+                {[
+                  { key: 'PASS_EXACT', label: 'PASS Exact', color: '#0B7A56', bg: 'bg-emerald-50/70' },
+                  { key: 'SILENT_MUTATION', label: 'Silent Mut', color: '#0B6BCB', bg: 'bg-sky-50/70' },
+                  { key: 'MISSENSE_MUTATION', label: 'Missense', color: '#D97706', bg: 'bg-amber-50/70' },
+                  { key: 'FRAMESHIFT_OR_NONSENSE', label: 'Frameshift / Stop', color: '#C21E43', bg: 'bg-rose-50/70' },
+                  { key: 'INCOMPLETE_COVERAGE', label: 'Incomplete', color: '#6638CC', bg: 'bg-violet-50/70' },
+                ].map((item) => (
+                  <div key={item.key} className={`sc-card p-3 ${item.bg}`}>
+                    <div className="text-[10px] font-semibold text-[#4B4F58]">{item.label}</div>
+                    <div className="text-lg font-extrabold mt-0.5" style={{ color: item.color }}>
+                      {sangerRes.status_counts?.[item.key] ?? 0}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Left 7 cols: Best colony cherry-pick + full per-well details */}
+                <div className="lg:col-span-7 space-y-4">
+                  <div className="sc-card p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold text-[#141518]">
+                        {lang === 'zh' ? '每构体最佳合格单克隆推荐（挑菌清单）' : 'Best Recommended Colony per Construct (Cherry-Pick List)'}
+                      </h3>
+                      <button
+                        onClick={() => safeDownloadBlob(`${sangerRes.plate_name}_sanger_qc.csv`, sangerRes.report_csv, 'text/csv;charset=utf-8')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#141518] hover:bg-[#2A2D34] text-white text-[11px] font-semibold cursor-pointer transition"
+                      >
+                        <Download className="w-3 h-3" /> {lang === 'zh' ? '导出验板 CSV' : 'Export QC CSV'}
+                      </button>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-[11px] tabular-nums">
+                        <thead className="bg-[#FAF9F5] text-[#4B4F58] border-b border-black/10">
+                          <tr>
+                            <th className="p-2">Construct</th>
+                            <th className="p-2">Best Well</th>
+                            <th className="p-2">Status</th>
+                            <th className="p-2">Tested</th>
+                            <th className="p-2">Cov / Dual</th>
+                            <th className="p-2">Recommendation</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(sangerRes.recommended_clones ?? []).map((rc: any) => (
+                            <tr key={rc.construct_id} className="border-b border-black/5">
+                              <td className="p-2 font-bold text-[#141518]">{rc.construct_id}</td>
+                              <td className="p-2 font-mono font-bold">{rc.best_well || rc.best_clone_id}</td>
+                              <td className="p-2">
+                                <span
+                                  className="px-1.5 py-0.5 rounded font-bold text-[10px] text-white"
+                                  style={{
+                                    backgroundColor:
+                                      rc.status === 'PASS_EXACT'
+                                        ? '#0B7A56'
+                                        : rc.status === 'SILENT_MUTATION'
+                                          ? '#0B6BCB'
+                                          : rc.status === 'MISSENSE_MUTATION'
+                                            ? '#D97706'
+                                            : rc.status === 'INCOMPLETE_COVERAGE'
+                                              ? '#6638CC'
+                                              : '#C21E43',
+                                  }}
+                                >
+                                  {rc.status}
+                                </span>
+                              </td>
+                              <td className="p-2 font-mono">{rc.colonies_tested}</td>
+                              <td className="p-2 font-mono whitespace-nowrap">
+                                {rc.coverage_pct}% / {rc.dual_strand_pct}%
+                              </td>
+                              <td className="p-2 text-[#4B4F58]">{rc.summary}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div className="sc-card p-4 space-y-2.5">
+                    <h3 className="text-xs font-bold text-[#141518]">
+                      {lang === 'zh' ? '全板单克隆逐孔比对明细（含 IMGT 区域突变注释）' : 'Per-Well Clone Verification Detail (with IMGT Annotation)'}
+                    </h3>
+                    <div className="overflow-x-auto max-h-[340px]">
+                      <table className="w-full text-left text-[11px] tabular-nums">
+                        <thead className="bg-[#FAF9F5] text-[#4B4F58] border-b border-black/10 sticky top-0">
+                          <tr>
+                            <th className="p-2">Well</th>
+                            <th className="p-2">Construct</th>
+                            <th className="p-2">Status</th>
+                            <th className="p-2">Reads</th>
+                            <th className="p-2">Cov%</th>
+                            <th className="p-2">Dual%</th>
+                            <th className="p-2">Mutations / Notes</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(sangerRes.clones ?? []).map((cl: any) => (
+                            <tr key={`${cl.well}_${cl.clone_id}_${cl.construct_id}`} className="border-b border-black/5">
+                              <td className="p-2 font-mono font-bold">{cl.well || cl.clone_id}</td>
+                              <td className="p-2 font-medium">{cl.construct_id}</td>
+                              <td className="p-2">
+                                <span
+                                  className="px-1.5 py-0.5 rounded font-bold text-[10px] text-white whitespace-nowrap"
+                                  style={{ backgroundColor: cl.color }}
+                                >
+                                  {cl.status}
+                                </span>
+                              </td>
+                              <td className="p-2 font-mono">
+                                {cl.read_count} ({(cl.strands ?? []).join('/') || '-'})
+                              </td>
+                              <td className="p-2 font-mono">{cl.coverage_pct}%</td>
+                              <td className="p-2 font-mono">{cl.dual_strand_pct}%</td>
+                              <td className="p-2 font-mono text-[10px] text-[#141518]">
+                                {cl.aa_mutations?.length > 0
+                                  ? cl.aa_mutations.map((m: any) => m.label).join('; ')
+                                  : cl.silent_mutations?.length > 0
+                                    ? cl.silent_mutations.map((m: any) => m.label).join('; ')
+                                    : cl.uncovered_ranges?.length > 0
+                                      ? `Uncovered bp: ${cl.uncovered_ranges.join(', ')}`
+                                      : 'Exact 100% ORF'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right 5 cols: Publication 96/384-Well Vector SVG Verification Plate Heatmap */}
+                <div className="lg:col-span-5 sc-card p-4 space-y-3 flex flex-col self-start">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-[#141518]">
+                      {lang === 'zh' ? '出版级 96/384 孔板 Sanger 验板热图 SVG' : 'Publication 96/384-Well Sanger Verification Heatmap SVG'}
+                    </h3>
+                    <button
+                      onClick={() =>
+                        safeDownloadBlob(
+                          `${sangerRes.plate_name}_sanger_plate.svg`,
+                          sangerRes.plate_svg || safeSangerSvg,
+                          'image/svg+xml;charset=utf-8',
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B7A56] hover:bg-[#086244] text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      <Download className="w-3 h-3" /> SVG
+                    </button>
+                  </div>
+                  {safeSangerSvg && (
+                    <div
+                      data-testid="sanger-plate-svg-wrap"
+                      className="border border-black/8 rounded-xl p-2 bg-white overflow-x-auto flex justify-center"
+                      dangerouslySetInnerHTML={{ __html: safeSangerSvg }}
+                    />
+                  )}
+                  {(sangerRes.unmatched_reads?.length > 0 || sangerRes.off_plate_wells?.length > 0) && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-[#A65209] space-y-1">
+                      {sangerRes.unmatched_reads?.length > 0 && (
+                        <div>• Unmatched reads: {sangerRes.unmatched_reads.join(', ')}</div>
+                      )}
+                      {sangerRes.off_plate_wells?.length > 0 && (
+                        <div>• Off-plate wells (exceeds {sangerRes.plate_format}-well grid): {sangerRes.off_plate_wells.join(', ')}</div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
