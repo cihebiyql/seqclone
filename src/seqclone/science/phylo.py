@@ -122,6 +122,7 @@ def build_upgma_tree(
     msa_text: str,
     max_taxa: int = 80,
     method: Literal["nj", "upgma"] = "nj",
+    wetlab_by_taxon: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build a Poisson-corrected Neighbor-Joining (default) or UPGMA phylogram + Newick + SVG."""
     if method not in _VALID_METHODS:
@@ -177,7 +178,9 @@ def build_upgma_tree(
         algo_label = "UPGMA (Poisson)"
 
     newick = root.to_newick() + ";"
-    svg = render_phylo_svg(root, leaf_count=n, title=f"{algo_label} ({n}/{len(all_records)} taxa)")
+    svg = render_phylo_svg(
+        root, leaf_count=n, title=f"{algo_label} ({n}/{len(all_records)} taxa)", wetlab_by_taxon=wetlab_by_taxon
+    )
     return {
         "method": algo_label,
         "taxa_count": n,
@@ -185,18 +188,26 @@ def build_upgma_tree(
         "truncated": truncated,
         "no_overlap_pairs": no_overlap_pairs,
         "no_overlap_policy": "saturated_distance_3.0_subs_per_site",
+        "wetlab_matched_taxa": sum(1 for r in records if wetlab_by_taxon and r["id"] in wetlab_by_taxon),
         "newick": newick,
         "svg": svg,
     }
 
 
-def render_phylo_svg(root: PhyloNode, leaf_count: int, title: str = "Phylogram") -> str:
-    row_h = 20.0
+def render_phylo_svg(
+    root: PhyloNode,
+    leaf_count: int,
+    title: str = "Phylogram",
+    wetlab_by_taxon: dict[str, dict[str, Any]] | None = None,
+) -> str:
+    has_wetlab = bool(wetlab_by_taxon)
+    row_h = 21.0
     pad_l = 24.0
-    pad_r = 190.0
-    pad_t = 34.0
+    pad_r = 190.0 + (216.0 if has_wetlab else 0.0)
+    pad_t = 44.0 if has_wetlab else 34.0
     pad_b = 34.0
-    plot_w = 420.0
+    plot_w = 390.0 if has_wetlab else 420.0
+    wetlab_col_x = (pad_l + plot_w + 175.0) if has_wetlab else None
     w = int(pad_l + plot_w + pad_r)
     h = int(pad_t + max(2, leaf_count) * row_h + pad_b)
 
@@ -225,16 +236,47 @@ def render_phylo_svg(root: PhyloNode, leaf_count: int, title: str = "Phylogram")
         f'<rect width="{w}" height="{h}" fill="#FFFFFF"/>',
         f'<text x="16" y="20" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="700" fill="#141518">{escape(title)}</text>',
     ]
+    if has_wetlab and wetlab_col_x is not None:
+        bx = wetlab_col_x
+        parts.extend(
+            [
+                f'<text x="{bx + 18:.1f}" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="700" fill="#767A86">QC</text>',
+                f'<text x="{bx + 69:.1f}" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="700" fill="#767A86">KD / XC50</text>',
+                f'<text x="{bx + 125:.1f}" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="700" fill="#767A86">Tm</text>',
+                f'<text x="{bx + 175:.1f}" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="700" fill="#767A86">Monomer</text>',
+                f'<line x1="{bx:.1f}" y1="39" x2="{bx + 196:.1f}" y2="39" stroke="#E2E4E9" stroke-width="0.8"/>',
+            ]
+        )
 
     def _draw(node: PhyloNode) -> None:
         dx, y = coords[id(node)]
         x = pad_l + dx * scale_x
         if not node.children:
-            parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.8" fill="#0B6BCB"/>')
+            w_rec = wetlab_by_taxon.get(node.name) if wetlab_by_taxon else None
+            dot_col = w_rec["colors"]["qc"] if w_rec else "#0B6BCB"
+            parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" fill="{dot_col}"/>')
             parts.append(
                 f'<text x="{x + 8:.1f}" y="{y + 3.5:.1f}" font-family="Arial, Helvetica, sans-serif" font-size="9.5" fill="#141518">'
-                f"{escape(node.name[:28])}</text>"
+                f"{escape(node.name[:26])}</text>"
             )
+            if w_rec and wetlab_col_x is not None:
+                # Aligned wet-lab activity/stability/purity heatmap badges beside every leaf taxon!
+                qc_c = w_rec["colors"]["qc"]
+                aff_c = w_rec["colors"]["affinity"]
+                tm_c = w_rec["colors"]["tm"]
+                mo_c = w_rec["colors"]["monomer"]
+                aff_l = w_rec["labels"]["affinity"]
+                tm_l = w_rec["labels"]["tm"]
+                mo_l = w_rec["labels"]["monomer"]
+                bx = wetlab_col_x
+                parts.append(f'<rect x="{bx:.1f}" y="{y - 6.5:.1f}" width="36" height="13" rx="3" fill="{qc_c}" fill-opacity="0.16" stroke="{qc_c}" stroke-width="0.7"/>')
+                parts.append(f'<text x="{bx + 18:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="{qc_c}">{escape(w_rec["qc_status"][:4])}</text>')
+                parts.append(f'<rect x="{bx + 42:.1f}" y="{y - 6.5:.1f}" width="54" height="13" rx="3" fill="{aff_c}" fill-opacity="0.16" stroke="{aff_c}" stroke-width="0.7"/>')
+                parts.append(f'<text x="{bx + 69:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="{aff_c}">{escape(aff_l)}</text>')
+                parts.append(f'<rect x="{bx + 102:.1f}" y="{y - 6.5:.1f}" width="46" height="13" rx="3" fill="{tm_c}" fill-opacity="0.16" stroke="{tm_c}" stroke-width="0.7"/>')
+                parts.append(f'<text x="{bx + 125:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="{tm_c}">{escape(tm_l)}</text>')
+                parts.append(f'<rect x="{bx + 154:.1f}" y="{y - 6.5:.1f}" width="42" height="13" rx="3" fill="{mo_c}" fill-opacity="0.16" stroke="{mo_c}" stroke-width="0.7"/>')
+                parts.append(f'<text x="{bx + 175:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="{mo_c}">{escape(mo_l)}</text>')
             return
         child_ys = [coords[id(c)][1] for c in node.children]
         parts.append(

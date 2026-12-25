@@ -143,6 +143,32 @@ class PhyloRequest(_StrictModel):
     msa_text: str | None = Field(default=None, max_length=20_000_000)
     max_taxa: int = Field(default=60, ge=2, le=200)
     method: Literal["nj", "upgma"] = "nj"
+    wetlab_text: str | None = Field(default=None, max_length=10_000_000)
+    plate_map: dict[str, Any] | None = None
+
+
+class WetlabOverlayRequest(_StrictModel):
+    text: str = Field(max_length=10_000_000)
+    sequence_ids: list[str] | None = Field(default=None, max_length=10_000)
+    plate_map: dict[str, Any] | None = None
+
+
+class MultiPartItem(_StrictModel):
+    name: str = Field(min_length=1, max_length=64)
+    role: Literal["promoter", "signal_peptide", "coding", "linker", "fc_tag", "terminator"] = "coding"
+    seq_type: Literal["dna", "protein"] = "protein"
+    sequence: str = Field(min_length=1, max_length=50_000)
+
+
+class MultiPartAssemblyRequest(_StrictModel):
+    parts: list[MultiPartItem] = Field(min_length=3, max_length=6)
+    method: Literal["golden_gate_bsai", "golden_gate_bsmbi", "gibson"] = "golden_gate_bsai"
+    host: str = Field(default="human_hek293", max_length=32)
+    assembly_name: str = Field(default="Bispecific_Construct", max_length=64)
+    gibson_overlap_bp: int = Field(default=24, ge=18, le=40)
+    target_tm: float = Field(default=60.0, ge=20.0, le=95.0)
+    vector_overhang_5: str | None = Field(default=None, max_length=8)
+    vector_overhang_3: str | None = Field(default=None, max_length=8)
 
 
 class PrimerEvalRequest(_StrictModel):
@@ -364,7 +390,54 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
         _verify(x_seqclone_token)
         try:
             with pool.acquire(x_seqclone_session) as eng:
-                return eng.build_tree(msa_text=req.msa_text, max_taxa=req.max_taxa, method=req.method)
+                wl_by_taxon: dict[str, dict[str, Any]] | None = None
+                if req.wetlab_text and req.wetlab_text.strip():
+                    from seqclone.science.msa import parse_msa_text
+
+                    src = req.msa_text or eng.last_msa_text
+                    sids = [r["id"] for r in parse_msa_text(src)["records"]] if src else []
+                    wl_res = eng.ingest_wetlab_overlay(req.wetlab_text, sequence_ids=sids, plate_map=req.plate_map)
+                    wl_by_taxon = wl_res["by_sequence_id"]
+                return eng.build_tree(
+                    msa_text=req.msa_text, max_taxa=req.max_taxa, method=req.method, wetlab_by_taxon=wl_by_taxon
+                )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
+
+    @app.post("/api/msa/wetlab-overlay")
+    def msa_wetlab_overlay(
+        req: WetlabOverlayRequest,
+        x_seqclone_token: str | None = Header(default=None),
+        x_seqclone_session: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _verify(x_seqclone_token)
+        try:
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.ingest_wetlab_overlay(
+                    text=req.text, sequence_ids=req.sequence_ids, plate_map=req.plate_map
+                )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
+
+    @app.post("/api/cloning/multipart")
+    def cloning_multipart(
+        req: MultiPartAssemblyRequest,
+        x_seqclone_token: str | None = Header(default=None),
+        x_seqclone_session: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _verify(x_seqclone_token)
+        try:
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.run_multipart_assembly(
+                    parts=[p.model_dump() for p in req.parts],
+                    method=req.method,
+                    host=req.host,
+                    assembly_name=req.assembly_name,
+                    gibson_overlap_bp=req.gibson_overlap_bp,
+                    target_tm=req.target_tm,
+                    vector_overhang_5=req.vector_overhang_5,
+                    vector_overhang_3=req.vector_overhang_3,
+                )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 

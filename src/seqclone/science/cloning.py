@@ -671,8 +671,8 @@ def render_plasmid_map_svg(
     orf_verified: bool = True,
 ) -> str:
     """Render a crisp publication-grade circular plasmid map SVG (handles origin-spanning wraparound arcs)."""
-    w, h = 420, 360
-    cx, cy, r = 210.0, 178.0, 114.0
+    w, h = 480, 360
+    cx, cy, r = 240.0, 178.0, 104.0
     bp_denom = max(1, int(total_bp))
     status_col = "#0B7A56" if orf_verified else "#C21E43"
     status_txt = "✓ ORF & Junction Verified" if orf_verified else "✗ ORF / Site Check Failed"

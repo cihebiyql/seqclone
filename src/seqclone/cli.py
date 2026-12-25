@@ -233,6 +233,45 @@ def order_plate(
     )
 
 
+@app.command("assemble-multipart")
+def assemble_multipart(
+    parts_json: Path = typer.Argument(..., help="JSON file containing a list of 3-6 assembly parts ({name, role, seq_type, sequence})"),
+    out_dir: Path = typer.Option(Path("./output"), "--out-dir", "-o"),
+    stem: str = typer.Option("multipart_construct", "--stem"),
+    method: Literal["golden_gate_bsai", "golden_gate_bsmbi", "gibson"] = typer.Option("golden_gate_bsai", "--method"),
+    host: str = typer.Option("human_hek293", "--host"),
+    gibson_overlap: int = typer.Option(24, "--gibson-overlap"),
+    vector_overhang_5: str | None = typer.Option(None, "--vec-ovh5", help="Optional 4-nt 5' destination vector sticky end"),
+    vector_overhang_3: str | None = typer.Option(None, "--vec-ovh3", help="Optional 4-nt 3' destination vector sticky end"),
+) -> None:
+    """Design a 3-6 part Golden Gate (Potapov 4-nt fidelity) or Gibson multi-part seamless construct & GenBank."""
+    safe_dir = validate_safe_out_dir(out_dir)
+    safe_stem = validate_safe_stem(stem)
+    parts_data = json.loads(parts_json.read_text(encoding="utf-8"))
+    if isinstance(parts_data, dict) and "parts" in parts_data:
+        parts_data = parts_data["parts"]
+    eng = SeqCloneEngine()
+    res = eng.run_multipart_assembly(
+        parts=parts_data,
+        method=method,
+        host=host,
+        assembly_name=safe_stem,
+        gibson_overlap_bp=gibson_overlap,
+        vector_overhang_5=vector_overhang_5,
+        vector_overhang_3=vector_overhang_3,
+    )
+    gb_p = atomic_write_text(safe_dir, f"{safe_stem}.gb", res["genbank"])
+    rep_p = atomic_write_text(
+        safe_dir,
+        f"{safe_stem}_assembly.json",
+        json.dumps({k: v for k, v in res.items() if k not in ("genbank", "plasmid_svg")}, indent=2, ensure_ascii=False) + "\n",
+    )
+    console.print(
+        f"[bold green]Assembled {res['part_count']}-part {method}[/bold green] "
+        f"({res['assembled_bp']} bp, fidelity={res['expected_assembly_fidelity_pct']}%, ORF={res['orf_verified']}) -> {gb_p} ({rep_p})"
+    )
+
+
 @mcp_app.command("serve")
 def mcp_serve(transport: str = typer.Option("stdio", "--transport")) -> None:
     mcp = build_mcp_server()

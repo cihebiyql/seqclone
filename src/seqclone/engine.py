@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import tempfile
@@ -18,10 +19,12 @@ from seqclone.science.cloning import (
     detect_cloning_backends,
 )
 from seqclone.science.msa import analyze_msa, build_figmol_3d_deep_link, generate_benchmark_msa_fasta
+from seqclone.science.multipart import BISPECIFIC_VHH_FC_PRESET, assemble_multipart_construct
 from seqclone.science.phylo import build_upgma_tree
 from seqclone.science.primers import design_cloning_primers, evaluate_primer
 from seqclone.science.snapgene_io import read_snapgene_dna
 from seqclone.science.vendor_order import build_plate_order, check_vendor_api_complexity
+from seqclone.science.wetlab_overlay import DEMO_VHH_WETLAB_CSV, map_wetlab_to_sequences, parse_wetlab_assay_data
 
 FORBIDDEN_SYSTEM_PREFIXES = (
     Path("C:/Windows"),
@@ -134,8 +137,12 @@ class SeqCloneEngine:
     def __init__(self) -> None:
         self.last_msa: dict[str, Any] | None = None
         self.last_msa_text: str = ""
+        self.last_msa_fingerprint: str = ""
         self.last_batch: dict[str, Any] | None = None
         self.last_plate: dict[str, Any] | None = None
+        self.last_wetlab: dict[str, Any] | None = None
+        self.last_wetlab_msa_fp: str = ""
+        self.last_multipart: dict[str, Any] | None = None
 
     def catalog_info(self) -> dict[str, Any]:
         return {
@@ -153,6 +160,8 @@ class SeqCloneEngine:
             "fusion_tags": list(FUSION_TAGS.keys()),
             "antibody_backends": detect_antibody_backends(),
             "cloning_backends": detect_cloning_backends(),
+            "multipart_preset": BISPECIFIC_VHH_FC_PRESET,
+            "demo_wetlab_csv": DEMO_VHH_WETLAB_CSV,
             "samples": [p.name for p in sorted(SAMPLES_DIR.glob("*.fasta")) if not p.is_symlink()]
             if SAMPLES_DIR.exists()
             else [],
@@ -179,7 +188,13 @@ class SeqCloneEngine:
         mpnn_recovery_track: list[float] | None = None,
         max_preview_sequences: int = 500,
     ) -> dict[str, Any]:
+        fp = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
+        if fp != self.last_msa_fingerprint:
+            # Clear stale wet-lab overlay whenever a different MSA is loaded (R2-03)
+            self.last_wetlab = None
+            self.last_wetlab_msa_fp = ""
         self.last_msa_text = text
+        self.last_msa_fingerprint = fp
         res = analyze_msa(
             text=text,
             fmt=fmt,
@@ -221,12 +236,68 @@ class SeqCloneEngine:
         return number_antibody_sequence(sequence, scheme=scheme)
 
     def build_tree(
-        self, msa_text: str | None = None, max_taxa: int = 60, method: Literal["nj", "upgma"] = "nj"
+        self,
+        msa_text: str | None = None,
+        max_taxa: int = 60,
+        method: Literal["nj", "upgma"] = "nj",
+        wetlab_by_taxon: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        src = msa_text or self.last_msa_text
+        src = msa_text if msa_text is not None else self.last_msa_text
         if not src:
             raise RuntimeError("Provide MSA text or load an MSA before building a tree.")
-        return build_upgma_tree(src, max_taxa=max_taxa, method=method)
+        wl: dict[str, dict[str, Any]] | None
+        if wetlab_by_taxon is not None:
+            wl = wetlab_by_taxon
+        else:
+            src_fp = hashlib.sha256(src.encode("utf-8", errors="replace")).hexdigest()[:16]
+            wl = (
+                self.last_wetlab.get("by_sequence_id")
+                if (self.last_wetlab is not None and self.last_wetlab_msa_fp == src_fp and src_fp != "")
+                else None
+            )
+        return build_upgma_tree(src, max_taxa=max_taxa, method=method, wetlab_by_taxon=wl)
+
+    def ingest_wetlab_overlay(
+        self,
+        text: str,
+        sequence_ids: list[str] | None = None,
+        plate_map: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        parsed = parse_wetlab_assay_data(text)
+        sids = sequence_ids
+        if sids is None and self.last_msa is not None:
+            sids = [str(s["id"]) for s in self.last_msa.get("sequences", [])]
+        pm = plate_map if plate_map is not None else (
+            self.last_plate.get("assaylink_plate_map") if self.last_plate else None
+        )
+        mapped = map_wetlab_to_sequences(parsed, sequence_ids=sids or [], plate_map=pm)
+        self.last_wetlab = mapped
+        self.last_wetlab_msa_fp = self.last_msa_fingerprint
+        return mapped
+
+    def run_multipart_assembly(
+        self,
+        parts: list[dict[str, Any]],
+        method: Literal["golden_gate_bsai", "golden_gate_bsmbi", "gibson"] = "golden_gate_bsai",
+        host: str = "human_hek293",
+        assembly_name: str = "Bispecific_Construct",
+        gibson_overlap_bp: int = 24,
+        target_tm: float = 60.0,
+        vector_overhang_5: str | None = None,
+        vector_overhang_3: str | None = None,
+    ) -> dict[str, Any]:
+        res = assemble_multipart_construct(
+            parts=parts,
+            method=method,
+            host=host,
+            assembly_name=assembly_name,
+            gibson_overlap_bp=gibson_overlap_bp,
+            target_tm=target_tm,
+            vector_overhang_5=vector_overhang_5,
+            vector_overhang_3=vector_overhang_3,
+        )
+        self.last_multipart = res
+        return res
 
     def evaluate_primer(
         self,

@@ -166,6 +166,56 @@ def build_mcp_server(default_engine: SeqCloneEngine | None = None) -> MCPServer:
         }
 
     @mcp.tool()
+    def assemble_multipart(
+        parts: list[dict[str, Any]],
+        method: Literal["golden_gate_bsai", "golden_gate_bsmbi", "gibson"] = "golden_gate_bsai",
+        host: str = "human_hek293",
+        assembly_name: str = "Bispecific_Construct",
+        gibson_overlap_bp: int = 24,
+        vector_overhang_5: str | None = None,
+        vector_overhang_3: str | None = None,
+        out_dir: str | None = None,
+        stem: str = "multipart_assembly",
+    ) -> dict[str, Any]:
+        """Design a 3-6 part seamless Golden Gate (Potapov 4-nt fidelity matrix) or Gibson multi-part construct (zero GPL)."""
+        with lock:
+            res = eng.run_multipart_assembly(
+                parts=parts,
+                method=method,
+                host=host,
+                assembly_name=assembly_name,
+                gibson_overlap_bp=gibson_overlap_bp,
+                vector_overhang_5=vector_overhang_5,
+                vector_overhang_3=vector_overhang_3,
+            )
+        files: dict[str, str] = {}
+        if out_dir:
+            safe_dir = validate_safe_out_dir(out_dir)
+            safe_stem = validate_safe_stem(stem)
+            gb_p = atomic_write_text(safe_dir, f"{safe_stem}.gb", res["genbank"])
+            rep_p = atomic_write_text(
+                safe_dir,
+                f"{safe_stem}_assembly.json",
+                json.dumps({k: v for k, v in res.items() if k not in ("genbank", "plasmid_svg")}, indent=2, ensure_ascii=False) + "\n",
+            )
+            files = {"genbank": str(gb_p), "assembly_json": str(rep_p)}
+        return {
+            "assembly_name": res["assembly_name"],
+            "method": res["method"],
+            "host": res["host"],
+            "part_count": res["part_count"],
+            "assembled_bp": res["assembled_bp"],
+            "expected_protein_length": res["expected_protein_length"],
+            "orf_verified": res["orf_verified"],
+            "internal_enzyme_clean": res["internal_enzyme_clean"],
+            "expected_assembly_fidelity_pct": res["expected_assembly_fidelity_pct"],
+            "junctions": res["junctions"],
+            "golden_gate_fidelity": res["golden_gate_fidelity"],
+            "gibson_qc": res["gibson_qc"],
+            "exported_files": files,
+        }
+
+    @mcp.tool()
     def figmol_deep_link(chain: str, residue_seq: int, structure_path: str | None = None) -> dict[str, Any]:
         """Generate deep link & FigMOL MCP call to highlight a sequence residue in FigMOL Studio 3D."""
         return eng.figmol_link(chain=chain, residue_seq=residue_seq, structure_path=structure_path)
