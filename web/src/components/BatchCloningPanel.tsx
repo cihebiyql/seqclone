@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Dna, Download, Layers, Plus, Trash2, Upload } from 'lucide-react';
 import { seqcloneApi } from '../api/client';
 import { safeDownloadBlob, sanitizeSvgMarkup } from '../utils/safeSvg';
@@ -6,6 +6,7 @@ import { safeDownloadBlob, sanitizeSvgMarkup } from '../utils/safeSvg';
 interface Props {
   lang: 'zh' | 'en';
   batchRes: any | null;
+  relayFasta?: { text: string; vectorId: string; host: string; nonce: number } | null;
   multipartPreset: Array<{ name: string; role: string; seq_type: 'dna' | 'protein'; sequence: string }> | null;
   onBatchCompleted: (res: any) => void;
 }
@@ -41,7 +42,7 @@ const FALLBACK_PRESET: Array<{ name: string; role: string; seq_type: 'dna' | 'pr
   },
 ];
 
-export function BatchCloningPanel({ lang, batchRes, multipartPreset, onBatchCompleted }: Props) {
+export function BatchCloningPanel({ lang, batchRes, relayFasta, multipartPreset, onBatchCompleted }: Props) {
   const [mode, setMode] = useState<'batch' | 'multipart'>('batch');
   const [fasta, setFasta] = useState('');
   const [host, setHost] = useState('e_coli');
@@ -63,6 +64,15 @@ export function BatchCloningPanel({ lang, batchRes, multipartPreset, onBatchComp
   const [mpRes, setMpRes] = useState<any | null>(null);
 
   const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    if (!relayFasta) return;
+    setMode('batch');
+    setFasta(relayFasta.text);
+    setVectorId(relayFasta.vectorId);
+    setHost(relayFasta.host);
+    setFusionTag('none');
+  }, [relayFasta]);
 
   const handleVectorChange = (nextVec: string) => {
     setVectorId(nextVec);

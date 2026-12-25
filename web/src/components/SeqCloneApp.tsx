@@ -14,6 +14,7 @@ export function SeqCloneApp() {
   const [msaText, setMsaText] = useState('');
   const [msaData, setMsaData] = useState<any | null>(null);
   const [batchRes, setBatchRes] = useState<any | null>(null);
+  const [relayFasta, setRelayFasta] = useState<{ text: string; vectorId: string; host: string; nonce: number } | null>(null);
   const [wetlabText, setWetlabText] = useState('');
   const [wetlabOverlay, setWetlabOverlay] = useState<any | null>(null);
   const [catalog, setCatalog] = useState<any | null>(null);
@@ -128,12 +129,22 @@ export function SeqCloneApp() {
           />
         )}
         {tab === 'antibody' && (
-          <AntibodyPhyloPanel lang={lang} msaText={msaText} wetlabText={wetlabText} wetlabOverlay={wetlabOverlay} />
+          <AntibodyPhyloPanel
+            lang={lang}
+            msaText={msaText}
+            wetlabText={wetlabText}
+            wetlabOverlay={wetlabOverlay}
+            onSendToBatchCloning={(fastaText, vecId, hostName) => {
+              setRelayFasta({ text: fastaText, vectorId: vecId, host: hostName, nonce: Date.now() });
+              setTab('cloning');
+            }}
+          />
         )}
         {tab === 'cloning' && (
           <BatchCloningPanel
             lang={lang}
             batchRes={batchRes}
+            relayFasta={relayFasta}
             multipartPreset={catalog?.multipart_preset || null}
             onBatchCompleted={setBatchRes}
           />

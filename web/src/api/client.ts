@@ -72,18 +72,40 @@ export const seqcloneApi = {
     }),
   numberAntibody: (sequence: string, scheme: 'imgt' | 'chothia' | 'kabat' = 'imgt', signal?: AbortSignal) =>
     apiJson<any>('/api/antibody/number', { method: 'POST', body: JSON.stringify({ sequence, scheme }), signal }),
+  humanizeAntibody: (
+    body: { sequence: string; name?: string; target_germline?: string | null; preserve_vhh_hallmarks?: boolean },
+    signal?: AbortSignal,
+  ) => apiJson<any>('/api/antibody/humanize', { method: 'POST', body: JSON.stringify(body), signal }),
   buildTree: (
     msa_text?: string | null,
     max_taxa = 60,
     method: 'nj' | 'upgma' = 'nj',
     wetlab_text?: string | null,
     signal?: AbortSignal,
+    bootstrap_replicates = 0,
   ) =>
     apiJson<any>('/api/phylo/tree', {
       method: 'POST',
-      body: JSON.stringify({ msa_text: msa_text ?? null, max_taxa, method, wetlab_text: wetlab_text ?? null }),
+      body: JSON.stringify({
+        msa_text: msa_text ?? null,
+        max_taxa,
+        method,
+        wetlab_text: wetlab_text ?? null,
+        bootstrap_replicates,
+      }),
       signal,
     }),
+  exportFigmolAnnotations: (
+    body: {
+      chain?: string;
+      auth_seq_offset?: number;
+      construct_id?: string;
+      sequence?: string | null;
+      include_msa?: boolean;
+      include_humanization?: boolean;
+    },
+    signal?: AbortSignal,
+  ) => apiJson<any>('/api/bridge/figmol-annotations', { method: 'POST', body: JSON.stringify(body), signal }),
   ingestWetlabOverlay: (
     body: { text: string; sequence_ids?: string[]; plate_map?: any },
     signal?: AbortSignal,
