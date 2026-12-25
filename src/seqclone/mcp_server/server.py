@@ -15,26 +15,31 @@ try:
 except ImportError:
     from mcp.server.fastmcp import FastMCP as MCPServer
 
-from seqclone.engine import SeqCloneEngine, safe_child_path, validate_safe_out_dir, validate_safe_stem
+from seqclone.engine import SeqCloneEngine, atomic_write_text, validate_safe_out_dir, validate_safe_stem
 
 _ALLOWED_SEQ_EXTENSIONS = {".fasta", ".fa", ".faa", ".fna", ".a3m", ".sto", ".aln", ".txt"}
+_MAX_MCP_FILE_BYTES = 10 * 1024 * 1024
+_MAX_MCP_INLINE_CHARS = 10_000_000
 
 
 def _read_safe_fasta_input(fasta_or_path: str) -> str:
-    """Safely accept inline FASTA text or a local non-dotfile sequence file path.
+    """Safely accept inline FASTA text or a local regular non-dotfile sequence file path (<=10 MB).
 
     Blocks Windows UNC/extended device paths before touching the filesystem (prevents outbound SMB probes),
-    as well as hidden dotfiles/dot-directories, non-sequence extensions, and protected OS/credential directories.
+    symlinks, hidden dotfiles/dot-directories, non-sequence extensions, oversized files, and protected OS/credential dirs.
     """
+    if len(fasta_or_path) > _MAX_MCP_INLINE_CHARS:
+        raise ValueError(f"Inline sequence input exceeds {_MAX_MCP_INLINE_CHARS:,} character cap.")
     raw = fasta_or_path.strip()
     if "\n" not in fasta_or_path and not raw.startswith(">"):
         if raw.startswith(("\\\\?\\", "\\\\.\\", "\\\\", "//")):
             raise ValueError(f"Refused extended device or UNC network path: {raw}")
         if len(raw) < 260:
             p = Path(raw).expanduser()
+            if p.is_symlink():
+                raise ValueError(f"Refused to read symlink sequence path: {p.name}")
             if p.exists() and p.is_file():
                 resolved = p.resolve()
-                # Block ALL hidden dotfiles / dot-directories (e.g. ~/.claude.json, ~/.ssh, ~/.aws) & non-sequence extensions!
                 if any(part.startswith(".") for part in resolved.parts):
                     raise ValueError(f"Refused to read hidden dotfile/dot-directory path: {resolved.name}")
                 if resolved.suffix.lower() not in _ALLOWED_SEQ_EXTENSIONS:
@@ -43,6 +48,11 @@ def _read_safe_fasta_input(fasta_or_path: str) -> str:
                         f"Allowed: {sorted(_ALLOWED_SEQ_EXTENSIONS)}"
                     )
                 validate_safe_out_dir(resolved.parent)
+                fsize = resolved.stat().st_size
+                if fsize > _MAX_MCP_FILE_BYTES:
+                    raise ValueError(
+                        f"Sequence file exceeds {_MAX_MCP_FILE_BYTES // (1024 * 1024)} MB local MCP cap ({fsize} bytes)."
+                    )
                 return resolved.read_text(encoding="utf-8")
     return fasta_or_path
 
@@ -68,9 +78,7 @@ def build_mcp_server(default_engine: SeqCloneEngine | None = None) -> MCPServer:
             if svg_out_dir:
                 safe_dir = validate_safe_out_dir(svg_out_dir)
                 safe_stem = validate_safe_stem(stem)
-                safe_dir.mkdir(parents=True, exist_ok=True)
-                dest = safe_child_path(safe_dir, f"{safe_stem}.svg")
-                dest.write_text(eng.render_espript(title=safe_stem), encoding="utf-8", newline="\n")
+                dest = atomic_write_text(safe_dir, f"{safe_stem}.svg", eng.render_espript(title=safe_stem))
                 svg_path = str(dest)
         return {
             "format": res["format"],
@@ -86,6 +94,8 @@ def build_mcp_server(default_engine: SeqCloneEngine | None = None) -> MCPServer:
     @mcp.tool()
     def number_antibody(sequence: str, scheme: Literal["imgt", "chothia", "kabat"] = "imgt") -> dict[str, Any]:
         """Commercial-safe antibody/VHH numbering (IMGT CC-BY-4.0 + ANARCI BSD-3 / clean-room MIT anchors; zero AntPack/RIOT)."""
+        if len(sequence) > 20_000:
+            raise ValueError("Antibody sequence exceeds 20,000 character cap.")
         return eng.number_antibody(sequence=sequence, scheme=scheme)
 
     @mcp.tool()
@@ -96,21 +106,26 @@ def build_mcp_server(default_engine: SeqCloneEngine | None = None) -> MCPServer:
         rev_overhang: str = "",
     ) -> dict[str, Any]:
         """Clean-room MIT SantaLucia (2004) + Owczarzy (2008) nearest-neighbor primer design (zero GPL primer3)."""
-        return eng.design_primers(insert_dna=insert_dna, target_tm=target_tm, fwd_overhang=fwd_overhang, rev_overhang=rev_overhang)
+        if len(insert_dna) > 100_000:
+            raise ValueError("Insert DNA exceeds 100,000 bp cap.")
+        return eng.design_primers(
+            insert_dna=insert_dna, target_tm=target_tm, fwd_overhang=fwd_overhang, rev_overhang=rev_overhang
+        )
 
     @mcp.tool()
     def batch_clone_and_plate(
         fasta_or_path: str,
-        host: str = "e_coli",
+        host: str = "auto",
         vector_id: str = "pET28a_gg",
         assembly_method: Literal["golden_gate_bsai", "golden_gate_bsmbi", "gibson"] = "golden_gate_bsai",
         fusion_tag: str = "c_his6",
         plate_format: Literal[96, 384] = 96,
+        fill_order: Literal["row", "col"] = "row",
         vendor: Literal["twist", "idt"] = "twist",
         out_dir: str | None = None,
         stem: str = "seqclone_order",
     ) -> dict[str, Any]:
-        """96/384 batch codon optimization, synthesis de-risking, Golden Gate/Gibson assembly, ORF verification & Twist/IDT plate CSV."""
+        """96/384 batch codon optimization, synthesis de-risking, Golden Gate/Gibson assembly, ORF check & Twist/IDT plate CSV."""
         text = _read_safe_fasta_input(fasta_or_path)
         with lock:
             batch = eng.run_batch_cloning(
@@ -120,22 +135,30 @@ def build_mcp_server(default_engine: SeqCloneEngine | None = None) -> MCPServer:
                 assembly_method=assembly_method,
                 fusion_tag=fusion_tag,
             )
-            plate = eng.build_order_plate(plate_format=plate_format, vendor=vendor, plate_name=stem)
+            plate = eng.build_order_plate(
+                plate_format=plate_format, fill_order=fill_order, vendor=vendor, plate_name=stem
+            )
         files: dict[str, str] = {}
         if out_dir:
             safe_dir = validate_safe_out_dir(out_dir)
             safe_stem = validate_safe_stem(stem)
-            safe_dir.mkdir(parents=True, exist_ok=True)
-            csv_p = safe_child_path(safe_dir, f"{safe_stem}_{vendor}.csv")
-            map_p = safe_child_path(safe_dir, f"{safe_stem}_plate_map.json")
-            csv_p.write_text(plate["order_csv"], encoding="utf-8", newline="\n")
-            map_p.write_text(json.dumps(plate["assaylink_plate_map"], indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            files = {"order_csv": str(csv_p), "plate_map_json": str(map_p)}
+            csv_p = atomic_write_text(safe_dir, f"{safe_stem}_{vendor}.csv", plate["order_csv"])
+            map_p = atomic_write_text(
+                safe_dir,
+                f"{safe_stem}_plate_map.json",
+                json.dumps(plate["assaylink_plate_map"], indent=2, ensure_ascii=False) + "\n",
+            )
+            gb_bundle = "\n".join(c["genbank"].rstrip("\n") for c in batch["constructs"]) + "\n"
+            gb_p = atomic_write_text(safe_dir, f"{safe_stem}_constructs.gb", gb_bundle)
+            files = {"order_csv": str(csv_p), "plate_map_json": str(map_p), "genbank_bundle": str(gb_p)}
         return {
             "count": batch["count"],
+            "host": batch["host"],
             "all_orf_verified": batch["all_orf_verified"],
+            "all_primers_qc_passed": batch["all_primers_qc_passed"],
             "vendor": vendor,
             "plate_format": plate_format,
+            "num_plates": plate["num_plates"],
             "tier_counts": plate["tier_counts"],
             "rejected_count": plate["rejected_count"],
             "rejected": plate["rejected"],

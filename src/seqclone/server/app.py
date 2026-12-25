@@ -1,17 +1,21 @@
-"""Local-only FastAPI server hosting SeqClone static UI & per-session isolated SeqCloneEngine pool.
+"""Local-only FastAPI server hosting SeqClone static UI & per-session serialized SeqCloneEngine pool.
 
 Security & concurrency:
   - Strict 127.0.0.1 + TrustedHostMiddleware + strict same-origin CORS + constant-time `X-SeqClone-Token` header.
-  - Per-tab `X-SeqClone-Session` engine isolation with RLock (eliminates cross-tab MSA / 96-well plate contamination!).
-  - Request body size limit (25 MB) + HTML-escaped session token injection.
+  - Per-tab `X-SeqClone-Session` engine isolation with dedicated per-session RLock held across entire operations.
+  - Streaming ASGI request-body byte cap (25 MB JSON / 50 MB .dna upload) covering chunked requests without Content-Length!
+  - Strict finite numeric Pydantic bounds + sanitized client errors + HTML-escaped session token injection.
 """
 
 from __future__ import annotations
 
 import html
+import re
 import secrets
 import threading
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,7 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from seqclone._version import __version__
 from seqclone.engine import SeqCloneEngine
@@ -29,112 +33,167 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_JSON_BODY_BYTES = 25 * 1024 * 1024
 STATIC_UI_DIR = Path(__file__).resolve().parent.parent / "static_ui"
 
+_HOST_PATH_RE = re.compile(r"(?:[A-Za-z]:\\[^\s'\"]+|/(?:Users|home|var|etc|tmp|opt|root)/[^\s'\"]+)")
+
+
+def _safe_client_error(exc: Exception) -> str:
+    """Return an actionable validation error without leaking absolute host filesystem paths."""
+    msg = str(exc).strip() or "Invalid request."
+    return _HOST_PATH_RE.sub("<local-path>", msg)[:400]
+
+
+class _BodyTooLargeError(Exception):
+    pass
+
 
 class _SessionEnginePool:
-    """Thread-safe LRU session pool isolating state between concurrent browser tabs / API clients."""
+    """Thread-safe LRU session pool isolating and serializing mutable engine state per browser tab.
 
-    def __init__(self, default_engine: SeqCloneEngine | None = None, max_sessions: int = 32) -> None:
-        self._lock = threading.RLock()
-        self._max_sessions = max_sessions
-        self._pool: OrderedDict[str, SeqCloneEngine] = OrderedDict()
+    Tracks per-session in-flight reference counts so LRU eviction NEVER evicts an active session!
+    """
+
+    def __init__(self, default_engine: SeqCloneEngine | None = None, max_sessions: int = 64) -> None:
+        self._pool_lock = threading.RLock()
+        self._max_sessions = max(1, max_sessions)
+        # Map session_key -> [engine, session_rlock, active_inflight_count]
+        self._pool: OrderedDict[str, list[Any]] = OrderedDict()
         if default_engine is not None:
-            self._pool["default"] = default_engine
+            self._pool["default"] = [default_engine, threading.RLock(), 0]
 
-    def get(self, session_id: str | None) -> SeqCloneEngine:
+    def _evict_idle_locked(self) -> None:
+        if len(self._pool) <= self._max_sessions:
+            return
+        for k in list(self._pool.keys()):
+            if len(self._pool) <= self._max_sessions:
+                break
+            if self._pool[k][2] == 0:
+                del self._pool[k]
+
+    def _entry(self, session_id: str | None) -> list[Any]:
         key = (session_id or "default").strip()[:64] or "default"
-        with self._lock:
+        with self._pool_lock:
             if key in self._pool:
                 self._pool.move_to_end(key)
                 return self._pool[key]
-            eng = SeqCloneEngine()
-            self._pool[key] = eng
-            while len(self._pool) > self._max_sessions:
-                self._pool.popitem(last=False)
-            return eng
+            entry: list[Any] = [SeqCloneEngine(), threading.RLock(), 0]
+            self._pool[key] = entry
+            self._evict_idle_locked()
+            return entry
+
+    def get(self, session_id: str | None) -> SeqCloneEngine:
+        return self._entry(session_id)[0]
+
+    @contextmanager
+    def acquire(self, session_id: str | None) -> Iterator[SeqCloneEngine]:
+        key = (session_id or "default").strip()[:64] or "default"
+        with self._pool_lock:
+            if key in self._pool:
+                self._pool.move_to_end(key)
+                entry = self._pool[key]
+            else:
+                entry = [SeqCloneEngine(), threading.RLock(), 0]
+                self._pool[key] = entry
+                self._evict_idle_locked()
+            entry[2] += 1
+        eng: SeqCloneEngine = entry[0]
+        sess_lock: threading.RLock = entry[1]
+        try:
+            with sess_lock:
+                yield eng
+        finally:
+            with self._pool_lock:
+                entry[2] = max(0, entry[2] - 1)
+                self._evict_idle_locked()
 
 
-class MsaAnalyzeRequest(BaseModel):
+class _StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class MsaAnalyzeRequest(_StrictModel):
     text: str = Field(max_length=20_000_000)
-    fmt: str = "auto"
-    secondary_structure: str | None = None
+    fmt: str = Field(default="auto", max_length=24)
+    secondary_structure: str | None = Field(default=None, max_length=200_000)
     plddt_track: list[float] | None = None
     esmc_entropy_track: list[float] | None = None
     mpnn_recovery_track: list[float] | None = None
-    max_preview_sequences: int = 2000
+    max_preview_sequences: int = Field(default=2000, ge=1, le=20_000)
 
 
-class MsaBenchmarkRequest(BaseModel):
-    num_sequences: int = 10000
-    length: int = 120
+class MsaBenchmarkRequest(_StrictModel):
+    num_sequences: int = Field(default=10000, ge=10, le=20_000)
+    length: int = Field(default=120, ge=20, le=600)
 
 
-class EspriptRequest(BaseModel):
-    title: str = "SeqClone Alignment"
-    block_width: int = 60
-    max_sequences: int = 24
+class EspriptRequest(_StrictModel):
+    title: str = Field(default="SeqClone Alignment", max_length=160)
+    block_width: int = Field(default=60, ge=10, le=200)
+    max_sequences: int = Field(default=24, ge=1, le=200)
     show_plm_tracks: bool = True
+    msa_text: str | None = Field(default=None, max_length=20_000_000)
+    secondary_structure: str | None = Field(default=None, max_length=200_000)
 
 
-class AntibodyRequest(BaseModel):
+class AntibodyRequest(_StrictModel):
     sequence: str = Field(max_length=20_000)
     scheme: Literal["imgt", "chothia", "kabat"] = "imgt"
 
 
-class PhyloRequest(BaseModel):
-    msa_text: str | None = None
+class PhyloRequest(_StrictModel):
+    msa_text: str | None = Field(default=None, max_length=20_000_000)
     max_taxa: int = Field(default=60, ge=2, le=200)
     method: Literal["nj", "upgma"] = "nj"
 
 
-class PrimerEvalRequest(BaseModel):
+class PrimerEvalRequest(_StrictModel):
     sequence: str = Field(max_length=2000)
-    oligo_conc_nm: float = 250.0
-    na_conc_mm: float = 50.0
-    mg_conc_mm: float = 1.5
-    dntp_conc_mm: float = 0.2
+    oligo_conc_nm: float = Field(default=250.0, gt=0.0, le=1_000_000.0)
+    na_conc_mm: float = Field(default=50.0, gt=0.0, le=5000.0)
+    mg_conc_mm: float = Field(default=1.5, ge=0.0, le=500.0)
+    dntp_conc_mm: float = Field(default=0.2, ge=0.0, le=500.0)
 
 
-class PrimerDesignRequest(BaseModel):
+class PrimerDesignRequest(_StrictModel):
     insert_dna: str = Field(max_length=100_000)
-    target_tm: float = 60.0
-    fwd_overhang: str = ""
-    rev_overhang: str = ""
-    na_conc_mm: float = 50.0
-    mg_conc_mm: float = 1.5
-    dntp_conc_mm: float = 0.2
+    target_tm: float = Field(default=60.0, ge=20.0, le=95.0)
+    fwd_overhang: str = Field(default="", max_length=200)
+    rev_overhang: str = Field(default="", max_length=200)
+    na_conc_mm: float = Field(default=50.0, gt=0.0, le=5000.0)
+    mg_conc_mm: float = Field(default=1.5, ge=0.0, le=500.0)
+    dntp_conc_mm: float = Field(default=0.2, ge=0.0, le=500.0)
 
 
-class BatchCloneRequest(BaseModel):
+class BatchCloneRequest(_StrictModel):
     fasta_text: str = Field(max_length=5_000_000)
-    host: str = "e_coli"
-    vector_id: str = "pET28a_gg"
+    host: str = Field(default="auto", max_length=32)
+    vector_id: str = Field(default="pET28a_gg", max_length=32)
     assembly_method: Literal["golden_gate_bsai", "golden_gate_bsmbi", "gibson"] = "golden_gate_bsai"
-    fusion_tag: str = "c_his6"
-    target_tm: float = 60.0
-    max_constructs: int = 384
+    fusion_tag: str = Field(default="c_his6", max_length=32)
+    target_tm: float = Field(default=60.0, ge=20.0, le=95.0)
+    max_constructs: int = Field(default=384, ge=1, le=384)
 
 
-class PlateOrderRequest(BaseModel):
+class PlateOrderRequest(_StrictModel):
     plate_format: Literal[96, 384] = 96
     fill_order: Literal["row", "col"] = "row"
     vendor: Literal["twist", "idt"] = "twist"
-    plate_name: str = "Plate_01"
+    plate_name: str = Field(default="Plate_01", max_length=64)
     strict: bool = True
     constructs: list[dict[str, Any]] | None = None
-    vector_name: str | None = None
+    vector_name: str | None = Field(default=None, max_length=120)
 
 
-class VendorCheckRequest(BaseModel):
+class VendorCheckRequest(_StrictModel):
     vendor: Literal["twist", "idt"] = "twist"
-    constructs: list[dict[str, str]]
-    oauth_token: str | None = None
+    constructs: list[dict[str, str]] = Field(max_length=384)
+    oauth_token: str | None = Field(default=None, max_length=4096)
     dry_run: bool = True
 
 
-class FigmolLinkRequest(BaseModel):
-    chain: str = "A"
-    residue_seq: int
-    structure_path: str | None = None
+class FigmolLinkRequest(_StrictModel):
+    chain: str = Field(default="A", max_length=8)
+    residue_seq: int = Field(ge=1, le=1_000_000)
+    structure_path: str | None = Field(default=None, max_length=512)
 
 
 def create_app(engine: SeqCloneEngine | None = None, session_token: str | None = None) -> FastAPI:
@@ -161,13 +220,31 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
     async def enforce_local_session_token_and_size(request: Request, call_next):
         path = request.url.path
         if request.method != "OPTIONS" and path.startswith("/api/") and path != "/api/health":
-            # Strictly header-only token verification (no query-string token leakage)
             supplied = request.headers.get("x-seqclone-token") or ""
             if not _token_matches(supplied):
                 return JSONResponse(status_code=403, content={"detail": "Invalid or missing local session token."})
-            cl = request.headers.get("content-length")
             limit = MAX_UPLOAD_BYTES if path == "/api/cloning/import-dna" else MAX_JSON_BODY_BYTES
+            cl = request.headers.get("content-length")
             if cl and cl.isdigit() and int(cl) > limit:
+                return JSONResponse(status_code=413, content={"detail": "Request body exceeds local size cap."})
+
+            # Streaming receive guard: catches Transfer-Encoding: chunked bodies without Content-Length!
+            orig_receive = request._receive
+            seen_bytes = 0
+
+            async def _bounded_receive():
+                nonlocal seen_bytes
+                msg = await orig_receive()
+                if msg.get("type") == "http.request":
+                    seen_bytes += len(msg.get("body", b""))
+                    if seen_bytes > limit:
+                        raise _BodyTooLargeError()
+                return msg
+
+            request._receive = _bounded_receive
+            try:
+                return await call_next(request)
+            except _BodyTooLargeError:
                 return JSONResponse(status_code=413, content={"detail": "Request body exceeds local size cap."})
         return await call_next(request)
 
@@ -185,7 +262,8 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
         x_seqclone_session: str | None = Header(default=None),
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
-        return pool.get(x_seqclone_session).catalog_info()
+        with pool.acquire(x_seqclone_session) as eng:
+            return eng.catalog_info()
 
     @app.get("/api/sample/{sample_name}")
     def get_sample(
@@ -195,9 +273,10 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
     ) -> PlainTextResponse:
         _verify(x_seqclone_token)
         try:
-            return PlainTextResponse(pool.get(x_seqclone_session).load_sample_text(sample_name), media_type="text/plain; charset=utf-8")
+            with pool.acquire(x_seqclone_session) as eng:
+                return PlainTextResponse(eng.load_sample_text(sample_name), media_type="text/plain; charset=utf-8")
         except Exception as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            raise HTTPException(status_code=404, detail=_safe_client_error(exc)) from exc
 
     @app.post("/api/msa/analyze")
     def msa_analyze(
@@ -207,17 +286,18 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
         try:
-            return pool.get(x_seqclone_session).run_msa(
-                text=req.text,
-                fmt=req.fmt,
-                secondary_structure=req.secondary_structure,
-                plddt_track=req.plddt_track,
-                esmc_entropy_track=req.esmc_entropy_track,
-                mpnn_recovery_track=req.mpnn_recovery_track,
-                max_preview_sequences=req.max_preview_sequences,
-            )
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.run_msa(
+                    text=req.text,
+                    fmt=req.fmt,
+                    secondary_structure=req.secondary_structure,
+                    plddt_track=req.plddt_track,
+                    esmc_entropy_track=req.esmc_entropy_track,
+                    mpnn_recovery_track=req.mpnn_recovery_track,
+                    max_preview_sequences=req.max_preview_sequences,
+                )
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 
     @app.post("/api/msa/benchmark")
     def msa_benchmark(
@@ -226,10 +306,8 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
         x_seqclone_session: str | None = Header(default=None),
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
-        return pool.get(x_seqclone_session).run_benchmark_msa(
-            num_sequences=max(10, min(req.num_sequences, 20000)),
-            length=max(20, min(req.length, 600)),
-        )
+        with pool.acquire(x_seqclone_session) as eng:
+            return eng.run_benchmark_msa(num_sequences=req.num_sequences, length=req.length)
 
     @app.post("/api/msa/espript-svg")
     def msa_espript_svg(
@@ -239,15 +317,18 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
         try:
-            svg = pool.get(x_seqclone_session).render_espript(
-                title=req.title,
-                block_width=req.block_width,
-                max_sequences=req.max_sequences,
-                show_plm_tracks=req.show_plm_tracks,
-            )
-            return {"svg": svg}
+            with pool.acquire(x_seqclone_session) as eng:
+                svg = eng.render_espript(
+                    title=req.title,
+                    block_width=req.block_width,
+                    max_sequences=req.max_sequences,
+                    show_plm_tracks=req.show_plm_tracks,
+                    msa_text=req.msa_text,
+                    secondary_structure=req.secondary_structure,
+                )
+                return {"svg": svg}
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 
     @app.post("/api/msa/figmol-link")
     def msa_figmol_link(
@@ -256,9 +337,10 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
         x_seqclone_session: str | None = Header(default=None),
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
-        return pool.get(x_seqclone_session).figmol_link(
-            chain=req.chain, residue_seq=req.residue_seq, structure_path=req.structure_path
-        )
+        with pool.acquire(x_seqclone_session) as eng:
+            return eng.figmol_link(
+                chain=req.chain, residue_seq=req.residue_seq, structure_path=req.structure_path
+            )
 
     @app.post("/api/antibody/number")
     def antibody_number(
@@ -267,7 +349,11 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
         x_seqclone_session: str | None = Header(default=None),
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
-        return pool.get(x_seqclone_session).number_antibody(sequence=req.sequence, scheme=req.scheme)
+        try:
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.number_antibody(sequence=req.sequence, scheme=req.scheme)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 
     @app.post("/api/phylo/tree")
     def phylo_tree(
@@ -277,11 +363,10 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
         try:
-            return pool.get(x_seqclone_session).build_tree(
-                msa_text=req.msa_text, max_taxa=req.max_taxa, method=req.method
-            )
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.build_tree(msa_text=req.msa_text, max_taxa=req.max_taxa, method=req.method)
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 
     @app.post("/api/cloning/primer-eval")
     def primer_eval(
@@ -291,15 +376,16 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
         try:
-            return pool.get(x_seqclone_session).evaluate_primer(
-                seq=req.sequence,
-                oligo_conc_nm=req.oligo_conc_nm,
-                na_conc_mm=req.na_conc_mm,
-                mg_conc_mm=req.mg_conc_mm,
-                dntp_conc_mm=req.dntp_conc_mm,
-            )
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.evaluate_primer(
+                    seq=req.sequence,
+                    oligo_conc_nm=req.oligo_conc_nm,
+                    na_conc_mm=req.na_conc_mm,
+                    mg_conc_mm=req.mg_conc_mm,
+                    dntp_conc_mm=req.dntp_conc_mm,
+                )
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 
     @app.post("/api/cloning/primers")
     def design_primers(
@@ -309,17 +395,18 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
         try:
-            return pool.get(x_seqclone_session).design_primers(
-                insert_dna=req.insert_dna,
-                target_tm=req.target_tm,
-                fwd_overhang=req.fwd_overhang,
-                rev_overhang=req.rev_overhang,
-                na_conc_mm=req.na_conc_mm,
-                mg_conc_mm=req.mg_conc_mm,
-                dntp_conc_mm=req.dntp_conc_mm,
-            )
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.design_primers(
+                    insert_dna=req.insert_dna,
+                    target_tm=req.target_tm,
+                    fwd_overhang=req.fwd_overhang,
+                    rev_overhang=req.rev_overhang,
+                    na_conc_mm=req.na_conc_mm,
+                    mg_conc_mm=req.mg_conc_mm,
+                    dntp_conc_mm=req.dntp_conc_mm,
+                )
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 
     @app.post("/api/cloning/batch")
     def batch_clone(
@@ -329,17 +416,18 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
         try:
-            return pool.get(x_seqclone_session).run_batch_cloning(
-                fasta_text=req.fasta_text,
-                host=req.host,
-                vector_id=req.vector_id,
-                assembly_method=req.assembly_method,
-                fusion_tag=req.fusion_tag,
-                target_tm=req.target_tm,
-                max_constructs=req.max_constructs,
-            )
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.run_batch_cloning(
+                    fasta_text=req.fasta_text,
+                    host=req.host,
+                    vector_id=req.vector_id,
+                    assembly_method=req.assembly_method,
+                    fusion_tag=req.fusion_tag,
+                    target_tm=req.target_tm,
+                    max_constructs=req.max_constructs,
+                )
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 
     @app.post("/api/cloning/import-dna")
     async def import_snapgene_dna(
@@ -352,9 +440,10 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
         if len(raw) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Uploaded .dna file exceeds 50 MB limit.")
         try:
-            return pool.get(x_seqclone_session).import_snapgene(raw)
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.import_snapgene(raw)
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 
     @app.post("/api/order/plate")
     def order_plate(
@@ -364,17 +453,18 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
         try:
-            return pool.get(x_seqclone_session).build_order_plate(
-                plate_format=req.plate_format,
-                fill_order=req.fill_order,
-                vendor=req.vendor,
-                plate_name=req.plate_name,
-                strict=req.strict,
-                constructs_override=req.constructs,
-                vector_name_override=req.vector_name,
-            )
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.build_order_plate(
+                    plate_format=req.plate_format,
+                    fill_order=req.fill_order,
+                    vendor=req.vendor,
+                    plate_name=req.plate_name,
+                    strict=req.strict,
+                    constructs_override=req.constructs,
+                    vector_name_override=req.vector_name,
+                )
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 
     @app.post("/api/order/vendor-check")
     def order_vendor_check(
@@ -384,16 +474,17 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
     ) -> dict[str, Any]:
         _verify(x_seqclone_token)
         try:
-            return pool.get(x_seqclone_session).check_vendor_complexity(
-                vendor=req.vendor,
-                constructs=req.constructs,
-                oauth_token=req.oauth_token,
-                dry_run=req.dry_run,
-            )
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.check_vendor_complexity(
+                    vendor=req.vendor,
+                    constructs=req.constructs,
+                    oauth_token=req.oauth_token,
+                    dry_run=req.dry_run,
+                )
         except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
+            raise HTTPException(status_code=403, detail=_safe_client_error(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
 
     assets_dir = STATIC_UI_DIR / "assets"
     if assets_dir.exists():

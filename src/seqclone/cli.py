@@ -8,14 +8,15 @@ import threading
 import time
 import webbrowser
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import typer
 import uvicorn
 from rich.console import Console
 
-from seqclone.engine import SeqCloneEngine, safe_child_path, validate_safe_out_dir, validate_safe_stem
+from seqclone.engine import SeqCloneEngine, atomic_write_text, validate_safe_out_dir, validate_safe_stem
 from seqclone.mcp_server.server import build_mcp_server, install_mcp_config
+from seqclone.science.cloning import translate_dna
 from seqclone.science.primers import clean_dna
 from seqclone.server.app import create_app
 
@@ -62,9 +63,10 @@ def msa(
         f"(strict: {res['strict_conserved_columns']}, similar: {res['similar_columns']}, mean ID: {res['mean_identity_to_master_pct']}%)"
     )
     if svg_out is not None:
-        svg_out.parent.mkdir(parents=True, exist_ok=True)
-        svg_out.write_text(eng.render_espript(title=title, block_width=block_width), encoding="utf-8", newline="\n")
-        console.print(f"[green]ESPript SVG written:[/green] {svg_out}")
+        safe_dir = validate_safe_out_dir(svg_out.parent)
+        safe_stem = validate_safe_stem(svg_out.stem)
+        dest = atomic_write_text(safe_dir, f"{safe_stem}.svg", eng.render_espript(title=title, block_width=block_width))
+        console.print(f"[green]ESPript SVG written:[/green] {dest}")
 
 
 @app.command()
@@ -97,12 +99,13 @@ def clone_batch(
     fasta_file: Path = typer.Argument(..., help="Input protein FASTA (e.g. FigMOL Studio Lightroom shortlist)"),
     out_dir: Path = typer.Option(Path("./output"), "--out-dir", "-o"),
     stem: str = typer.Option("seqclone_plate", "--stem"),
-    host: str = typer.Option("e_coli", "--host"),
+    host: str = typer.Option("auto", "--host"),
     vector: str = typer.Option("pET28a_gg", "--vector"),
     assembly: Literal["golden_gate_bsai", "golden_gate_bsmbi", "gibson"] = typer.Option("golden_gate_bsai", "--assembly"),
     tag: str = typer.Option("c_his6", "--tag"),
     vendor: Literal["twist", "idt"] = typer.Option("twist", "--vendor"),
     plate_format: int = typer.Option(96, "--plate-format"),
+    fill_order: Literal["row", "col"] = typer.Option("row", "--fill-order"),
     offline: bool = typer.Option(False, "--offline", help="Block outbound vendor API calls"),
 ) -> None:
     """Run 96/384 batch codon optimization, de-risking, Golden Gate/Gibson assembly, ORF check & Twist/IDT plate CSV."""
@@ -110,7 +113,6 @@ def clone_batch(
         os.environ["SEQCLONE_OFFLINE"] = "1"
     safe_dir = validate_safe_out_dir(out_dir)
     safe_stem = validate_safe_stem(stem)
-    safe_dir.mkdir(parents=True, exist_ok=True)
     eng = SeqCloneEngine()
     batch = eng.run_batch_cloning(
         fasta_text=fasta_file.read_text(encoding="utf-8"),
@@ -122,35 +124,70 @@ def clone_batch(
     if not batch["all_orf_verified"]:
         console.print("[bold red]ERROR: One or more constructs failed ORF/restriction verification. Refusing to write order CSV.[/bold red]")
         raise typer.Exit(code=1)
+    if plate_format not in (96, 384):
+        raise typer.BadParameter("plate-format must be 96 or 384.")
     pf: Literal[96, 384] = 384 if plate_format == 384 else 96
-    plate = eng.build_order_plate(plate_format=pf, vendor=vendor, plate_name=safe_stem, strict=True)
-    csv_p = safe_child_path(safe_dir, f"{safe_stem}_{vendor}.csv")
-    map_p = safe_child_path(safe_dir, f"{safe_stem}_plate_map.json")
-    csv_p.write_text(plate["order_csv"], encoding="utf-8", newline="\n")
-    map_p.write_text(json.dumps(plate["assaylink_plate_map"], indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    plate = eng.build_order_plate(
+        plate_format=pf, fill_order=fill_order, vendor=vendor, plate_name=safe_stem, strict=True
+    )
+    csv_p = atomic_write_text(safe_dir, f"{safe_stem}_{vendor}.csv", plate["order_csv"])
+    atomic_write_text(
+        safe_dir,
+        f"{safe_stem}_plate_map.json",
+        json.dumps(plate["assaylink_plate_map"], indent=2, ensure_ascii=False) + "\n",
+    )
+    gb_bundle = "\n".join(c["genbank"].rstrip("\n") for c in batch["constructs"]) + "\n"
+    atomic_write_text(safe_dir, f"{safe_stem}_constructs.gb", gb_bundle)
     console.print(
         f"[bold green]Cloned {batch['count']} constructs[/bold green] (ORF 100% verified: {batch['all_orf_verified']}) -> {csv_p}"
     )
 
 
-def _parse_dna_fasta(text: str) -> list[dict[str, str]]:
-    """Parse multi-record DNA FASTA into validated ACGT construct records."""
-    records: list[dict[str, str]] = []
+def _verify_raw_dna_orf(dna_seq: str) -> tuple[bool, str]:
+    """Verify a raw coding DNA FASTA record has triplet length, valid start/translation, and no premature internal stop."""
+    if len(dna_seq) < 24 or len(dna_seq) % 3 != 0:
+        return False, ""
+    aa = translate_dna(dna_seq, require_triplet=True)
+    # Reject internal premature stop codons (a single terminal stop is permitted)
+    if "*" in aa[:-1]:
+        return False, aa
+    return True, aa.rstrip("*")
+
+
+def _parse_dna_fasta(text: str) -> list[dict[str, Any]]:
+    """Parse multi-record DNA FASTA into validated ACGT construct records with explicit ORF screening."""
+    records: list[dict[str, Any]] = []
     cur_id: str | None = None
     buf: list[str] = []
+
+    def _add(rid: str, seq_raw: str) -> None:
+        cleaned = clean_dna(seq_raw)
+        orf_ok, prot = _verify_raw_dna_orf(cleaned)
+        records.append(
+            {
+                "id": rid,
+                "cds_dna": cleaned,
+                "cds_bp": len(cleaned),
+                "order_fragment_dna": cleaned,
+                "protein_sequence": prot,
+                "orf_verified": orf_ok,
+            }
+        )
+
     for line in text.replace("\r\n", "\n").splitlines():
         s = line.strip()
         if not s:
             continue
         if s.startswith(">"):
             if cur_id is not None and buf:
-                records.append({"id": cur_id, "order_fragment_dna": clean_dna("".join(buf))})
-            cur_id = s[1:].strip().split()[0] or f"Construct_{len(records) + 1}"
+                _add(cur_id, "".join(buf))
+            tokens = s[1:].strip().split()
+            cur_id = tokens[0] if tokens else f"Construct_{len(records) + 1}"
             buf = []
         else:
             buf.append(s)
     if cur_id is not None and buf:
-        records.append({"id": cur_id, "order_fragment_dna": clean_dna("".join(buf))})
+        _add(cur_id, "".join(buf))
     if not records:
         raise ValueError("No DNA FASTA records found in input file.")
     return records
@@ -165,12 +202,13 @@ def order_plate(
     plate_format: int = typer.Option(96, "--plate-format"),
     fill_order: Literal["row", "col"] = typer.Option("row", "--fill-order"),
     vector_name: str = typer.Option("Custom_Vector", "--vector-name"),
-    strict: bool = typer.Option(True, "--strict/--no-strict", help="Reject NOT_ACCEPTED_RISK sequences from plate CSV"),
+    strict: bool = typer.Option(True, "--strict/--no-strict", help="Reject unverified ORF or NOT_ACCEPTED_RISK sequences from plate CSV"),
 ) -> None:
     """Screen DNA constructs for synthesis complexity and export a 96/384-well Twist/IDT order CSV & plate map JSON."""
+    if plate_format not in (96, 384):
+        raise typer.BadParameter("plate-format must be 96 or 384.")
     safe_dir = validate_safe_out_dir(out_dir)
     safe_stem = validate_safe_stem(stem)
-    safe_dir.mkdir(parents=True, exist_ok=True)
     constructs = _parse_dna_fasta(dna_fasta.read_text(encoding="utf-8"))
     eng = SeqCloneEngine()
     pf: Literal[96, 384] = 384 if plate_format == 384 else 96
@@ -183,10 +221,12 @@ def order_plate(
         constructs_override=constructs,
         vector_name_override=vector_name,
     )
-    csv_p = safe_child_path(safe_dir, f"{safe_stem}_{vendor}.csv")
-    map_p = safe_child_path(safe_dir, f"{safe_stem}_plate_map.json")
-    csv_p.write_text(plate["order_csv"], encoding="utf-8", newline="\n")
-    map_p.write_text(json.dumps(plate["assaylink_plate_map"], indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    csv_p = atomic_write_text(safe_dir, f"{safe_stem}_{vendor}.csv", plate["order_csv"])
+    atomic_write_text(
+        safe_dir,
+        f"{safe_stem}_plate_map.json",
+        json.dumps(plate["assaylink_plate_map"], indent=2, ensure_ascii=False) + "\n",
+    )
     console.print(
         f"[bold green]Plated {plate['total_constructs']} construct(s)[/bold green] "
         f"(rejected: {plate['rejected_count']}, tiers: {plate['tier_counts']}) -> {csv_p}"

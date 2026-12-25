@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 from xml.sax.saxutils import escape
@@ -10,6 +11,17 @@ from xml.sax.saxutils import escape
 import numpy as np
 
 from seqclone.science.msa import parse_msa_text
+
+_NEWICK_NEEDS_QUOTE_RE = re.compile(r"[:;,()\[\]'\"\s]")
+_VALID_METHODS = {"nj", "upgma"}
+
+
+def format_newick_label(label: str) -> str:
+    """RFC/standard Newick label quoting: single-quote and escape apostrophes if any reserved delimiter appears."""
+    clean = re.sub(r"[\r\n]+", " ", str(label)).strip() or "taxon"
+    if _NEWICK_NEEDS_QUOTE_RE.search(clean):
+        return "'" + clean.replace("'", "''") + "'"
+    return clean
 
 
 @dataclass
@@ -20,13 +32,12 @@ class PhyloNode:
 
     def to_newick(self) -> str:
         if not self.children:
-            safe = self.name.replace(":", "_").replace(",", "_").replace("(", "_").replace(")", "_")
-            return f"{safe}:{self.branch_length:.4f}"
+            return f"{format_newick_label(self.name)}:{self.branch_length:.4f}"
         inner = ",".join(c.to_newick() for c in self.children)
         return f"({inner}):{self.branch_length:.4f}"
 
 
-def _corrected_distance_matrix(records: list[dict[str, str]]) -> np.ndarray:
+def _corrected_distance_matrix(records: list[dict[str, str]]) -> tuple[np.ndarray, int]:
     """Pairwise Poisson-corrected evolutionary distance `-ln(1 - p)` (handles both '-' and '.' gaps)."""
     n = len(records)
     aln_len = len(records[0]["sequence"])
@@ -35,17 +46,19 @@ def _corrected_distance_matrix(records: list[dict[str, str]]) -> np.ndarray:
     )
     gap1, gap2 = ord("-"), ord(".")
     dist = np.zeros((n, n), dtype=float)
+    no_overlap_pairs = 0
     for i in range(n):
         for j in range(i + 1, n):
             valid = (mat[i] != gap1) & (mat[i] != gap2) & (mat[j] != gap1) & (mat[j] != gap2)
             denom = int(np.sum(valid))
             if denom == 0:
-                d = 3.0
+                no_overlap_pairs += 1
+                d = 3.0  # Saturated Poisson upper bound when two taxa share zero aligned residue columns
             else:
                 p = min(0.95, float(np.sum((mat[i] != mat[j]) & valid)) / float(denom))
-                d = -math.log(1.0 - p)  # Poisson evolutionary distance (subs/site)
+                d = -math.log(1.0 - p)
             dist[i, j] = dist[j, i] = d
-    return dist
+    return dist, no_overlap_pairs
 
 
 def _neighbor_joining(records: list[dict[str, str]], dmat: np.ndarray) -> PhyloNode:
@@ -111,6 +124,11 @@ def build_upgma_tree(
     method: Literal["nj", "upgma"] = "nj",
 ) -> dict[str, Any]:
     """Build a Poisson-corrected Neighbor-Joining (default) or UPGMA phylogram + Newick + SVG."""
+    if method not in _VALID_METHODS:
+        raise ValueError(f"Unsupported phylogenetic method '{method}'. Supported: {sorted(_VALID_METHODS)}")
+    if isinstance(max_taxa, bool) or not isinstance(max_taxa, int) or max_taxa < 2 or max_taxa > 200:
+        raise ValueError(f"max_taxa must be an integer between 2 and 200, got {max_taxa!r}.")
+
     parsed = parse_msa_text(msa_text)
     all_records = parsed["records"]
     truncated = len(all_records) > max_taxa
@@ -119,7 +137,7 @@ def build_upgma_tree(
     if n < 2:
         raise ValueError("Phylogenetic tree requires at least 2 aligned sequences.")
 
-    dmat = _corrected_distance_matrix(records)
+    dmat, no_overlap_pairs = _corrected_distance_matrix(records)
     if method == "nj":
         root = _neighbor_joining(records, dmat)
         algo_label = "Neighbor-Joining (Poisson)"
@@ -165,6 +183,8 @@ def build_upgma_tree(
         "taxa_count": n,
         "original_taxa_count": len(all_records),
         "truncated": truncated,
+        "no_overlap_pairs": no_overlap_pairs,
+        "no_overlap_policy": "saturated_distance_3.0_subs_per_site",
         "newick": newick,
         "svg": svg,
     }
@@ -173,7 +193,7 @@ def build_upgma_tree(
 def render_phylo_svg(root: PhyloNode, leaf_count: int, title: str = "Phylogram") -> str:
     row_h = 20.0
     pad_l = 24.0
-    pad_r = 180.0
+    pad_r = 190.0
     pad_t = 34.0
     pad_b = 34.0
     plot_w = 420.0
@@ -203,28 +223,28 @@ def render_phylo_svg(root: PhyloNode, leaf_count: int, title: str = "Phylogram")
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">',
         f'<rect width="{w}" height="{h}" fill="#FFFFFF"/>',
-        f'<text x="16" y="20" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="700" fill="#0F172A">{escape(title)}</text>',
+        f'<text x="16" y="20" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="700" fill="#141518">{escape(title)}</text>',
     ]
 
     def _draw(node: PhyloNode) -> None:
         dx, y = coords[id(node)]
         x = pad_l + dx * scale_x
         if not node.children:
-            parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.6" fill="#0284C7"/>')
+            parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.8" fill="#0B6BCB"/>')
             parts.append(
-                f'<text x="{x + 8:.1f}" y="{y + 3.5:.1f}" font-family="Arial, Helvetica, sans-serif" font-size="9.5" fill="#1E293B">'
-                f"{escape(node.name[:26])}</text>"
+                f'<text x="{x + 8:.1f}" y="{y + 3.5:.1f}" font-family="Arial, Helvetica, sans-serif" font-size="9.5" fill="#141518">'
+                f"{escape(node.name[:28])}</text>"
             )
             return
         child_ys = [coords[id(c)][1] for c in node.children]
         parts.append(
-            f'<line x1="{x:.1f}" y1="{min(child_ys):.1f}" x2="{x:.1f}" y2="{max(child_ys):.1f}" stroke="#334155" stroke-width="1.4"/>'
+            f'<line x1="{x:.1f}" y1="{min(child_ys):.1f}" x2="{x:.1f}" y2="{max(child_ys):.1f}" stroke="#4B4F58" stroke-width="1.35"/>'
         )
         for c in node.children:
             cdx, cy = coords[id(c)]
             cx = pad_l + cdx * scale_x
             parts.append(
-                f'<line x1="{x:.1f}" y1="{cy:.1f}" x2="{cx:.1f}" y2="{cy:.1f}" stroke="#334155" stroke-width="1.4"/>'
+                f'<line x1="{x:.1f}" y1="{cy:.1f}" x2="{cx:.1f}" y2="{cy:.1f}" stroke="#4B4F58" stroke-width="1.35"/>'
             )
             _draw(c)
 
@@ -232,9 +252,9 @@ def render_phylo_svg(root: PhyloNode, leaf_count: int, title: str = "Phylogram")
     bar_val = round(max(0.02, max_depth * 0.25), 2)
     bar_px = bar_val * scale_x
     sy = h - 16
-    parts.append(f'<line x1="{pad_l:.1f}" y1="{sy:.1f}" x2="{pad_l + bar_px:.1f}" y2="{sy:.1f}" stroke="#0F172A" stroke-width="1.8"/>')
+    parts.append(f'<line x1="{pad_l:.1f}" y1="{sy:.1f}" x2="{pad_l + bar_px:.1f}" y2="{sy:.1f}" stroke="#141518" stroke-width="1.8"/>')
     parts.append(
-        f'<text x="{pad_l + bar_px * 0.5:.1f}" y="{sy - 5:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="8.5" fill="#475569">'
+        f'<text x="{pad_l + bar_px * 0.5:.1f}" y="{sy - 5:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="8.5" fill="#4B4F58">'
         f"{bar_val:.2f} subs/site (Poisson)</text>"
     )
     parts.append("</svg>")

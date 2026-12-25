@@ -1,8 +1,10 @@
-"""Core SeqCloneEngine + local-first path/stem security validators (reusing FigMOL security paradigm)."""
+"""Core SeqCloneEngine + local-first path/stem security validators & atomic file writes."""
 
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any, Literal
 
@@ -53,6 +55,8 @@ SAMPLES_DIR = Path(__file__).resolve().parent / "samples"
 
 def validate_safe_out_dir(out_dir: str | Path) -> Path:
     raw = str(out_dir).strip()
+    if not raw:
+        raise ValueError("Output directory path cannot be empty.")
     if raw.startswith(("\\\\?\\", "\\\\.\\", "\\\\", "//")):
         raise ValueError(f"Refused extended device or UNC network path: {out_dir}")
     resolved = Path(raw).expanduser().resolve()
@@ -83,6 +87,47 @@ def safe_child_path(out_dir: Path, filename: str) -> Path:
     return candidate
 
 
+def atomic_write_text(out_dir: str | Path, filename: str, content: str) -> Path:
+    """Validate target directory & filename, block symlink/hardlink attacks, and write atomically via temp+replace."""
+    safe_dir = validate_safe_out_dir(out_dir)
+    if safe_dir.exists() and safe_dir.is_symlink():
+        raise ValueError(f"Refused symlink output directory: {safe_dir}")
+    safe_dir.mkdir(parents=True, exist_ok=True)
+    dest = safe_child_path(safe_dir, filename)
+    raw_dest = safe_dir / filename
+    if raw_dest.is_symlink():
+        raise ValueError(f"Refused to overwrite symlink destination: {filename}")
+    if raw_dest.exists():
+        st = raw_dest.lstat()
+        if st.st_nlink > 1:
+            raise ValueError(f"Refused to overwrite hardlinked destination: {filename}")
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=str(safe_dir),
+            prefix=".seqclone_tmp_",
+            suffix=".tmp",
+            delete=False,
+        ) as tf:
+            tmp_path = Path(tf.name)
+            tf.write(content)
+            tf.flush()
+            os.fsync(tf.fileno())
+        os.replace(str(tmp_path), str(dest))
+        tmp_path = None
+        return dest
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
 class SeqCloneEngine:
     """Single-source-of-truth engine shared by SeqClone Web Studio, CLI, and MCP Server."""
 
@@ -95,18 +140,33 @@ class SeqCloneEngine:
     def catalog_info(self) -> dict[str, Any]:
         return {
             "hosts": list(HOST_CODON_TABLES.keys()),
-            "vectors": {k: {"name": v["name"], "host": v["host"], "resistance": v["resistance"], "promoter": v["promoter"]} for k, v in BUILTIN_VECTORS.items()},
+            "vectors": {
+                k: {
+                    "name": v["name"],
+                    "host": v["host"],
+                    "compatible_hosts": list(v["compatible_hosts"]),
+                    "resistance": v["resistance"],
+                    "promoter": v["promoter"],
+                }
+                for k, v in BUILTIN_VECTORS.items()
+            },
             "fusion_tags": list(FUSION_TAGS.keys()),
             "antibody_backends": detect_antibody_backends(),
             "cloning_backends": detect_cloning_backends(),
-            "samples": [p.name for p in sorted(SAMPLES_DIR.glob("*.fasta"))] if SAMPLES_DIR.exists() else [],
+            "samples": [p.name for p in sorted(SAMPLES_DIR.glob("*.fasta")) if not p.is_symlink()]
+            if SAMPLES_DIR.exists()
+            else [],
         }
 
     def load_sample_text(self, sample_name: str) -> str:
         safe = Path(sample_name).name
+        if not safe or safe != sample_name.strip():
+            raise FileNotFoundError(f"Invalid sample name '{sample_name}'.")
         cand = SAMPLES_DIR / safe
-        if not cand.exists():
+        if cand.is_symlink() or not cand.exists() or not cand.is_file():
             raise FileNotFoundError(f"Sample '{sample_name}' not found.")
+        if cand.resolve().parent != SAMPLES_DIR.resolve():
+            raise FileNotFoundError(f"Sample '{sample_name}' escaped samples directory.")
         return cand.read_text(encoding="utf-8")
 
     def run_msa(
@@ -142,9 +202,13 @@ class SeqCloneEngine:
         block_width: int = 60,
         max_sequences: int = 24,
         show_plm_tracks: bool = True,
+        msa_text: str | None = None,
+        secondary_structure: str | None = None,
     ) -> str:
+        if msa_text is not None and msa_text.strip():
+            self.run_msa(text=msa_text, secondary_structure=secondary_structure, max_preview_sequences=max(50, max_sequences))
         if self.last_msa is None:
-            raise RuntimeError("No MSA loaded yet. Call run_msa first.")
+            raise RuntimeError("No MSA loaded yet. Call run_msa first or supply msa_text.")
         return render_espript_svg(
             self.last_msa,
             title=title,
@@ -203,7 +267,7 @@ class SeqCloneEngine:
     def run_batch_cloning(
         self,
         fasta_text: str,
-        host: str = "e_coli",
+        host: str = "auto",
         vector_id: str = "pET28a_gg",
         assembly_method: Literal["golden_gate_bsai", "golden_gate_bsmbi", "gibson"] = "golden_gate_bsai",
         fusion_tag: str = "c_his6",
@@ -232,7 +296,11 @@ class SeqCloneEngine:
         constructs_override: list[dict[str, Any]] | None = None,
         vector_name_override: str | None = None,
     ) -> dict[str, Any]:
-        constructs = constructs_override if constructs_override is not None else (self.last_batch["constructs"] if self.last_batch else None)
+        constructs = (
+            constructs_override
+            if constructs_override is not None
+            else (self.last_batch["constructs"] if self.last_batch else None)
+        )
         if constructs is None:
             raise RuntimeError("No batch cloning result available. Run batch cloning first or pass constructs directly.")
         v_name = vector_name_override or (self.last_batch["vector_name"] if self.last_batch else "Vector")

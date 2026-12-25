@@ -3,8 +3,8 @@
 Compliance & Security:
   - 100% pure-Python MIT TLV parser (zero third-party `snapgene-reader` / GPL-3.0 `html2text` transitive dependency).
   - Rejects XML DTD / Entity-expansion payloads (`<!DOCTYPE`, `<!ENTITY`) prior to XML parsing (blocks XXE & Billion Laughs).
-  - Enforces strict ASCII DNA validation (rejects corrupted non-ACGTN bytes instead of silently dropping them).
-  - Extracts feature `strand` (+/-) and multi-segment ranges cleanly; internal storage remains open GenBank/JSON.
+  - Enforces strict ASCII IUPAC DNA validation and rejects trailing truncated TLV bytes.
+  - Preserves feature strand (`+`, `-`, `+/-`, `none`, `unknown`), ordered multi-segment circular coordinates, and bounds checks.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from typing import Any
 _XML_DANGER_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", flags=re.IGNORECASE)
 _VALID_DNA_RE = re.compile(r"^[ACGTN]+$")
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+_DIRECTIONALITY_MAP = {"0": "none", "1": "+", "2": "-", "3": "+/-"}
 
 
 def _safe_xml_frombytes(xml_bytes: bytes) -> ET.Element:
@@ -42,6 +43,8 @@ def read_snapgene_dna(path_or_bytes: str | Path | bytes) -> dict[str, Any]:
     if raw[0] != 9:
         raise ValueError("Invalid SnapGene .dna header: missing initial cookie packet (type 9).")
     cookie_len = struct.unpack(">I", raw[1:5])[0]
+    if 5 + cookie_len > len(raw):
+        raise ValueError("Truncated SnapGene .dna cookie packet.")
     cookie_data = raw[5 : 5 + cookie_len]
     if b"SnapGene" not in cookie_data:
         raise ValueError("Invalid SnapGene .dna header: missing SnapGene signature.")
@@ -49,7 +52,7 @@ def read_snapgene_dna(path_or_bytes: str | Path | bytes) -> dict[str, Any]:
 
     dna_seq = ""
     is_circular = True
-    features: list[dict[str, Any]] = []
+    raw_feature_packets: list[bytes] = []
 
     while offset + 5 <= len(raw):
         pkt_type = raw[offset]
@@ -72,50 +75,69 @@ def read_snapgene_dna(path_or_bytes: str | Path | bytes) -> dict[str, Any]:
                 raise ValueError("SnapGene DNA packet contains invalid non-ACGTN characters.")
             dna_seq = decoded
         elif pkt_type == 10:
-            root = _safe_xml_frombytes(body)
-            for feat in root.findall(".//Feature"):
-                name = feat.attrib.get("name", "Feature")
-                ftype = feat.attrib.get("type", "misc_feature")
-                direction = feat.attrib.get("directionality", "1")
-                strand = "-" if direction == "2" else "+"
-                segs = feat.findall("Segment")
-                starts: list[int] = []
-                ends: list[int] = []
-                col = "#0284C7"
-                for seg in segs:
-                    rng = seg.attrib.get("range", "")
-                    if seg.attrib.get("color") and _HEX_COLOR_RE.match(seg.attrib["color"]):
-                        col = seg.attrib["color"]
-                    parts = rng.split("-")
-                    if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-                        starts.append(int(parts[0]))
-                        ends.append(int(parts[1]))
-                features.append(
-                    {
-                        "label": name,
-                        "type": ftype,
-                        "start": min(starts) if starts else 1,
-                        "end": max(ends) if ends else 1,
-                        "strand": strand,
-                        "segments": list(zip(starts, ends, strict=True)),
-                        "color": col,
-                    }
-                )
+            raw_feature_packets.append(body)
         elif pkt_type == 6:
             root = _safe_xml_frombytes(body)
             desc = root.findtext(".//Description")
             if desc and desc.strip():
                 notes_name = desc.strip()[:40]
 
+    if offset != len(raw):
+        raise ValueError(f"Trailing truncated TLV header ({len(raw) - offset} leftover byte(s)) in SnapGene .dna file.")
+
     if not dna_seq:
         raise ValueError("SnapGene .dna file contained no DNA sequence packet (type 0).")
+
+    seq_len = len(dna_seq)
+    features: list[dict[str, Any]] = []
+    for body in raw_feature_packets:
+        root = _safe_xml_frombytes(body)
+        for feat in root.findall(".//Feature"):
+            name = feat.attrib.get("name", "Feature")
+            ftype = feat.attrib.get("type", "misc_feature")
+            direction = feat.attrib.get("directionality", "")
+            strand = _DIRECTIONALITY_MAP.get(direction, "unknown")
+            segs = feat.findall("Segment")
+            ordered_segments: list[tuple[int, int]] = []
+            col = "#0B6BCB"
+            for seg in segs:
+                rng = (seg.attrib.get("range") or "").strip()
+                if seg.attrib.get("color") and _HEX_COLOR_RE.match(seg.attrib["color"]):
+                    col = seg.attrib["color"]
+                parts = rng.split("-")
+                if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+                    raise ValueError(f"Malformed SnapGene feature segment range '{rng}' on feature '{name}'.")
+                s_i, e_i = int(parts[0]), int(parts[1])
+                if not (1 <= s_i <= seq_len and 1 <= e_i <= seq_len):
+                    raise ValueError(
+                        f"SnapGene feature '{name}' coordinate {s_i}-{e_i} out of sequence bounds 1..{seq_len}."
+                    )
+                ordered_segments.append((s_i, e_i))
+            if not ordered_segments:
+                raise ValueError(f"SnapGene feature '{name}' contains no valid coordinate segments.")
+            # Preserve true circular segment order (never destroy origin-wrapping coordinates with min/max!)
+            first_start = ordered_segments[0][0]
+            last_end = ordered_segments[-1][1]
+            wraps_origin = first_start > last_end or any(s > e for s, e in ordered_segments)
+            features.append(
+                {
+                    "label": name,
+                    "type": ftype,
+                    "start": first_start,
+                    "end": last_end,
+                    "wraps_origin": wraps_origin,
+                    "strand": strand,
+                    "segments": ordered_segments,
+                    "color": col,
+                }
+            )
 
     return {
         "source_format": "snapgene_dna_readonly",
         "backend": "clean_room_tlv_reader_mit",
         "name": notes_name,
         "sequence": dna_seq,
-        "length_bp": len(dna_seq),
+        "length_bp": seq_len,
         "is_circular": is_circular,
         "features": features,
     }
