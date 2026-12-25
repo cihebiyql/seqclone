@@ -30,6 +30,7 @@ from seqclone._version import __version__
 from seqclone.engine import SeqCloneEngine
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_AB1_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_JSON_BODY_BYTES = 25 * 1024 * 1024
 STATIC_UI_DIR = Path(__file__).resolve().parent.parent / "static_ui"
 
@@ -235,6 +236,35 @@ class VendorCheckRequest(_StrictModel):
     dry_run: bool = True
 
 
+class SangerReadItem(_StrictModel):
+    read_id: str = Field(min_length=1, max_length=128)
+    well: str | None = Field(default=None, max_length=16)
+    construct_id: str | None = Field(default=None, max_length=128)
+    sequence: str = Field(max_length=5000)
+    phred: list[int] | None = Field(default=None, max_length=5000)
+    mean_phred_q: float | None = Field(default=None, ge=0.0, le=93.0)
+    source_format: str | None = Field(default=None, max_length=32)
+
+
+class ExpectedConstructItem(_StrictModel):
+    construct_id: str | None = Field(default=None, max_length=128)
+    id: str | None = Field(default=None, max_length=128)
+    well: str | None = Field(default=None, max_length=16)
+    cds_dna: str | None = Field(default=None, max_length=15000)
+    reference_dna: str | None = Field(default=None, max_length=15000)
+    sequence: str | None = Field(default=None, max_length=15000)
+
+
+class SangerVerifyRequest(_StrictModel):
+    reads_text: str | None = Field(default=None, max_length=5_000_000)
+    reads: list[SangerReadItem] | None = Field(default=None, max_length=1536)
+    expected_constructs: list[ExpectedConstructItem] | None = Field(default=None, max_length=768)
+    expected_text: str | None = Field(default=None, max_length=5_000_000)
+    plate_format: Literal[96, 384] = 96
+    plate_name: str = Field(default="Sanger_QC_Plate", max_length=64)
+    q_cutoff: int = Field(default=20, ge=0, le=60)
+
+
 class FigmolLinkRequest(_StrictModel):
     chain: str = Field(default="A", max_length=8)
     residue_seq: int = Field(ge=1, le=1_000_000)
@@ -268,7 +298,12 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
             supplied = request.headers.get("x-seqclone-token") or ""
             if not _token_matches(supplied):
                 return JSONResponse(status_code=403, content={"detail": "Invalid or missing local session token."})
-            limit = MAX_UPLOAD_BYTES if path == "/api/cloning/import-dna" else MAX_JSON_BODY_BYTES
+            if path == "/api/cloning/import-dna":
+                limit = MAX_UPLOAD_BYTES
+            elif path == "/api/cloning/parse-ab1":
+                limit = MAX_AB1_UPLOAD_BYTES
+            else:
+                limit = MAX_JSON_BODY_BYTES
             cl = request.headers.get("content-length")
             if cl and cl.isdigit() and int(cl) > limit:
                 return JSONResponse(status_code=413, content={"detail": "Request body exceeds local size cap."})
@@ -561,6 +596,57 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
                     fusion_tag=req.fusion_tag,
                     target_tm=req.target_tm,
                     max_constructs=req.max_constructs,
+                )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
+
+    @app.get("/api/cloning/sanger-demo")
+    def cloning_sanger_demo(
+        x_seqclone_token: str | None = Header(default=None),
+        x_seqclone_session: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _verify(x_seqclone_token)
+        with pool.acquire(x_seqclone_session) as eng:
+            return eng.get_sanger_demo_fixture()
+
+    @app.post("/api/cloning/parse-ab1")
+    async def cloning_parse_ab1(
+        file: UploadFile = File(...),
+        q_cutoff: int = 20,
+        x_seqclone_token: str | None = Header(default=None),
+        x_seqclone_session: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _verify(x_seqclone_token)
+        if q_cutoff < 0 or q_cutoff > 60:
+            raise HTTPException(status_code=400, detail="q_cutoff must be between 0 and 60.")
+        raw = await file.read(MAX_AB1_UPLOAD_BYTES + 1)
+        if len(raw) > MAX_AB1_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Uploaded .ab1 chromatogram exceeds 20 MB limit.")
+        try:
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.parse_ab1(raw, filename_hint=file.filename or "sample.ab1", q_cutoff=q_cutoff)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc
+
+    @app.post("/api/cloning/verify-sanger")
+    def cloning_verify_sanger(
+        req: SangerVerifyRequest,
+        x_seqclone_token: str | None = Header(default=None),
+        x_seqclone_session: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _verify(x_seqclone_token)
+        try:
+            with pool.acquire(x_seqclone_session) as eng:
+                return eng.verify_sanger_clones(
+                    reads_text=req.reads_text,
+                    reads=[r.model_dump() for r in req.reads] if req.reads else None,
+                    expected_constructs=[c.model_dump(exclude_none=True) for c in req.expected_constructs]
+                    if req.expected_constructs
+                    else None,
+                    expected_text=req.expected_text,
+                    plate_format=req.plate_format,
+                    plate_name=req.plate_name,
+                    q_cutoff=req.q_cutoff,
                 )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=_safe_client_error(exc)) from exc

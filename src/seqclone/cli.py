@@ -341,6 +341,96 @@ def phylo(
     )
 
 
+@app.command("verify-clones")
+def verify_clones(
+    reads_path: Path = typer.Argument(..., help="Sanger reads file (.ab1/.fastq/.fasta/.json) or folder of .ab1/.fasta/.fastq files"),
+    expected: Path = typer.Option(..., "--expected", "-e", help="Expected reference ORF constructs (.fasta or .json)"),
+    out_dir: Path = typer.Option(Path("./output"), "--out-dir", "-o"),
+    stem: str = typer.Option("sanger_qc", "--stem"),
+    plate_format: int = typer.Option(96, "--plate-format"),
+    q_cutoff: int = typer.Option(20, "--q-cutoff", help="Mott 5'/3' quality trim cutoff (Phred Q)"),
+) -> None:
+    """Verify Sanger clone sequencing reads (.ab1/FASTQ/FASTA) against expected ORFs & export 96/384 QC plate SVG + CSV."""
+    if plate_format not in (96, 384):
+        raise typer.BadParameter("plate-format must be 96 or 384.")
+    if q_cutoff < 0 or q_cutoff > 60:
+        raise typer.BadParameter("q-cutoff must be between 0 and 60.")
+    if reads_path.is_symlink() or expected.is_symlink():
+        raise typer.BadParameter("Refused symlink input path.")
+    if not expected.exists() or not expected.is_file():
+        raise typer.BadParameter(f"Expected constructs file not found: {expected}")
+    max_text_bytes = 10 * 1024 * 1024
+    max_ab1_bytes = 20 * 1024 * 1024
+    max_dir_files = 768
+    max_dir_total_bytes = 40 * 1024 * 1024
+    if expected.stat().st_size > max_text_bytes:
+        raise typer.BadParameter("Expected constructs file exceeds 10 MB CLI safety cap.")
+
+    safe_dir = validate_safe_out_dir(out_dir)
+    safe_stem = validate_safe_stem(stem)
+    eng = SeqCloneEngine()
+
+    from seqclone.science.sanger_qc import parse_sanger_reads_text
+
+    parsed_reads: list[dict[str, Any]] = []
+    if reads_path.is_dir():
+        file_count = 0
+        total_bytes = 0
+        for child in sorted(reads_path.iterdir()):
+            if child.is_symlink() or not child.is_file():
+                continue
+            suf = child.suffix.lower()
+            if suf not in (".ab1", ".fasta", ".fa", ".fna", ".fastq", ".fq", ".seq", ".txt", ".json"):
+                continue
+            file_count += 1
+            if file_count > max_dir_files:
+                raise typer.BadParameter(f"Sanger reads directory exceeds {max_dir_files}-file CLI safety cap.")
+            fsize = child.stat().st_size
+            cap = max_ab1_bytes if suf == ".ab1" else max_text_bytes
+            if fsize > cap:
+                raise typer.BadParameter(f"Sanger file '{child.name}' exceeds CLI size cap ({fsize} bytes).")
+            total_bytes += fsize
+            if total_bytes > max_dir_total_bytes:
+                raise typer.BadParameter("Sanger reads directory aggregate size exceeds 40 MB CLI safety cap.")
+            if suf == ".ab1":
+                parsed_reads.append(eng.parse_ab1(child.read_bytes(), filename_hint=child.name, q_cutoff=q_cutoff))
+            else:
+                parsed_reads.extend(parse_sanger_reads_text(child.read_text(encoding="utf-8"), q_cutoff=q_cutoff))
+    elif reads_path.is_file():
+        suf = reads_path.suffix.lower()
+        fsize = reads_path.stat().st_size
+        cap = max_ab1_bytes if suf == ".ab1" else max_text_bytes
+        if fsize > cap:
+            raise typer.BadParameter(f"Sanger reads file exceeds CLI size cap ({fsize} bytes).")
+        if suf == ".ab1":
+            parsed_reads.append(eng.parse_ab1(reads_path.read_bytes(), filename_hint=reads_path.name, q_cutoff=q_cutoff))
+        else:
+            parsed_reads.extend(parse_sanger_reads_text(reads_path.read_text(encoding="utf-8"), q_cutoff=q_cutoff))
+    else:
+        raise typer.BadParameter(f"Reads path not found: {reads_path}")
+
+    pf: Literal[96, 384] = 384 if plate_format == 384 else 96
+    res = eng.verify_sanger_clones(
+        reads=parsed_reads or None,
+        expected_text=expected.read_text(encoding="utf-8"),
+        plate_format=pf,
+        plate_name=safe_stem,
+        q_cutoff=q_cutoff,
+    )
+    csv_p = atomic_write_text(safe_dir, f"{safe_stem}_sanger_qc.csv", res["report_csv"])
+    svg_p = atomic_write_text(safe_dir, f"{safe_stem}_sanger_plate.svg", res["plate_svg"])
+    js_p = atomic_write_text(
+        safe_dir,
+        f"{safe_stem}_sanger_qc.json",
+        json.dumps({k: v for k, v in res.items() if k not in ("report_csv", "plate_svg")}, indent=2, ensure_ascii=False) + "\n",
+    )
+    console.print(
+        f"[bold green]Verified {res['clones_verified']} clone(s)[/bold green] "
+        f"(usable: {res['usable_clones']}/{res['clones_verified']} = {res['pass_rate_pct']}%, "
+        f"counts: {res['status_counts']}) -> {csv_p}, {svg_p}, {js_p}"
+    )
+
+
 @app.command("export-figmol-annotations")
 def export_figmol_annotations(
     sequence: str = typer.Argument(..., help="Antibody/VHH sequence or path to MSA FASTA"),

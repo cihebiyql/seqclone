@@ -24,6 +24,21 @@ from seqclone.science.msa import analyze_msa, build_figmol_3d_deep_link, generat
 from seqclone.science.multipart import BISPECIFIC_VHH_FC_PRESET, assemble_multipart_construct
 from seqclone.science.phylo import build_upgma_tree
 from seqclone.science.primers import design_cloning_primers, evaluate_primer
+from seqclone.science.sanger_qc import (
+    MAX_SANGER_READ_BP,
+    MAX_SANGER_READS,
+    MAX_TOTAL_SANGER_BP,
+    _clean_sanger_dna,
+    _infer_well_from_id,
+    _normalize_well,
+    _validate_phred_vector,
+    generate_demo_sanger_qc_fixture,
+    parse_ab1_bytes,
+    parse_expected_constructs_text,
+    parse_sanger_reads_text,
+    trim_low_quality_ends,
+    verify_sanger_plate,
+)
 from seqclone.science.snapgene_io import read_snapgene_dna
 from seqclone.science.vendor_order import build_plate_order, check_vendor_api_complexity
 from seqclone.science.wetlab_overlay import DEMO_VHH_WETLAB_CSV, map_wetlab_to_sequences, parse_wetlab_assay_data
@@ -93,7 +108,20 @@ def safe_child_path(out_dir: Path, filename: str) -> Path:
 
 
 def atomic_write_text(out_dir: str | Path, filename: str, content: str) -> Path:
-    """Validate target directory & filename, block symlink/hardlink attacks, and write atomically via temp+replace."""
+    """Validate target directory & filename, block symlink/hardlink attacks BEFORE resolving, and write atomically."""
+    raw_str = str(out_dir).strip()
+    if raw_str and not raw_str.startswith(("\\\\?\\", "\\\\.\\", "\\\\", "//")):
+        raw_dir = Path(raw_str).expanduser()
+        if raw_dir.is_symlink():
+            raise ValueError(f"Refused symlink output directory: {raw_dir}")
+        # Walk up to deepest existing directory before resolving so a symlinked parent dir cannot redirect creation
+        probe = raw_dir
+        while not probe.exists() and probe != probe.parent:
+            if probe.is_symlink():
+                raise ValueError(f"Refused symlink output directory component: {probe}")
+            probe = probe.parent
+        if probe.is_symlink():
+            raise ValueError(f"Refused symlink output directory ancestor: {probe}")
     safe_dir = validate_safe_out_dir(out_dir)
     if safe_dir.exists() and safe_dir.is_symlink():
         raise ValueError(f"Refused symlink output directory: {safe_dir}")
@@ -147,6 +175,7 @@ class SeqCloneEngine:
         self.last_multipart: dict[str, Any] | None = None
         self.last_antibody: dict[str, Any] | None = None
         self.last_humanization: dict[str, Any] | None = None
+        self.last_sanger_qc: dict[str, Any] | None = None
 
     def catalog_info(self) -> dict[str, Any]:
         return {
@@ -464,6 +493,100 @@ class SeqCloneEngine:
 
     def import_snapgene(self, raw_bytes: bytes) -> dict[str, Any]:
         return read_snapgene_dna(raw_bytes)
+
+    def get_sanger_demo_fixture(self) -> dict[str, Any]:
+        return generate_demo_sanger_qc_fixture()
+
+    def parse_ab1(self, raw_bytes: bytes, filename_hint: str = "sample.ab1", q_cutoff: int = 20) -> dict[str, Any]:
+        return parse_ab1_bytes(raw_bytes, filename_hint=filename_hint, q_cutoff=q_cutoff)
+
+    def verify_sanger_clones(
+        self,
+        *,
+        reads_text: str | None = None,
+        reads: list[dict[str, Any]] | None = None,
+        expected_constructs: list[dict[str, Any]] | None = None,
+        expected_text: str | None = None,
+        plate_format: Literal[96, 384] = 96,
+        plate_name: str = "Sanger_QC_Plate",
+        q_cutoff: int = 20,
+    ) -> dict[str, Any]:
+        all_reads: list[dict[str, Any]] = []
+        if reads_text and reads_text.strip():
+            all_reads.extend(parse_sanger_reads_text(reads_text, q_cutoff=q_cutoff))
+        if reads:
+            if len(all_reads) + len(reads) > MAX_SANGER_READS:
+                raise ValueError(f"Total Sanger reads ({len(all_reads) + len(reads)}) exceed {MAX_SANGER_READS} cap.")
+            total_bp = sum(len(str(x.get("sequence") or "")) for x in all_reads)
+            for idx, r in enumerate(reads, start=1):
+                rid = str(r.get("read_id") or f"Read_{len(all_reads) + idx:03d}").strip()
+                seq_raw = str(r.get("sequence") or "")
+                ph_raw = [int(x) for x in r["phred"]] if isinstance(r.get("phred"), list) else None
+                if seq_raw:
+                    seq_c = _clean_sanger_dna(seq_raw)
+                    if len(seq_c) > MAX_SANGER_READ_BP:
+                        raise ValueError(f"Sanger read '{rid}' ({len(seq_c)} bp) exceeds {MAX_SANGER_READ_BP} bp cap.")
+                    total_bp += len(seq_c)
+                    if total_bp > MAX_TOTAL_SANGER_BP:
+                        raise ValueError(f"Aggregate Sanger read bases exceed {MAX_TOTAL_SANGER_BP:,} bp budget.")
+                    valid_ph = _validate_phred_vector(seq_c, ph_raw, read_id=rid)
+                    if r.get("source_format") == "abif_ab1":
+                        t_seq, t_ph = seq_c, valid_ph
+                    else:
+                        t_seq, t_ph, _, _ = trim_low_quality_ends(seq_c, valid_ph, q_cutoff=q_cutoff, read_id=rid)
+                else:
+                    if ph_raw:
+                        raise ValueError(f"Non-empty Phred vector supplied for empty sequence on read '{rid}'.")
+                    t_seq, t_ph = "", ([] if ph_raw is not None else None)
+                # Always recompute mean_phred_q strictly from validated per-base Phred vector (never trust caller summary!)
+                mean_q = round(sum(t_ph) / float(len(t_ph)), 1) if t_ph else None
+                all_reads.append(
+                    {
+                        "read_id": rid,
+                        "well": _normalize_well(str(r["well"])) if r.get("well") else _infer_well_from_id(rid),
+                        "construct_id": str(r["construct_id"]).strip() if r.get("construct_id") else None,
+                        "sequence": t_seq,
+                        "phred": t_ph,
+                        "mean_phred_q": mean_q,
+                    }
+                )
+        if not all_reads:
+            raise ValueError("Provide Sanger sequencing reads via `reads_text` (FASTA/FASTQ/JSON) or uploaded `.ab1` `reads`.")
+
+        exp_list: list[dict[str, Any]] | None = None
+        if expected_constructs:
+            exp_list = list(expected_constructs)
+        elif expected_text and expected_text.strip():
+            exp_list = parse_expected_constructs_text(expected_text)
+        elif self.last_batch and self.last_batch.get("constructs"):
+            # Map well coordinates from last_plate if available!
+            well_by_cid: dict[str, str] = {}
+            if self.last_plate and self.last_plate.get("assaylink_plate_map"):
+                pm = self.last_plate["assaylink_plate_map"]
+                for p_rec in pm.get("plates", []):
+                    for w_rec in p_rec.get("wells", []):
+                        cid_w = str(w_rec.get("construct_id") or "")
+                        if cid_w and w_rec.get("well") and cid_w not in well_by_cid:
+                            well_by_cid[cid_w] = str(w_rec["well"])
+            exp_list = [
+                {
+                    "construct_id": str(c["id"]),
+                    "well": well_by_cid.get(str(c["id"])),
+                    "cds_dna": str(c["cds_dna"]),
+                }
+                for c in self.last_batch["constructs"]
+            ]
+        if not exp_list:
+            raise ValueError("Provide `expected_constructs` / `expected_text` (FASTA/JSON) or run Batch Cloning first.")
+
+        res = verify_sanger_plate(
+            expected_constructs=exp_list,
+            sanger_reads=all_reads,
+            plate_format=plate_format,
+            plate_name=plate_name,
+        )
+        self.last_sanger_qc = res
+        return res
 
     def figmol_link(self, chain: str, residue_seq: int, structure_path: str | None = None) -> dict[str, Any]:
         return build_figmol_3d_deep_link(chain=chain, residue_seq=residue_seq, structure_path=structure_path)

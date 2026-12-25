@@ -18,20 +18,90 @@ except ImportError:
 from seqclone.engine import SeqCloneEngine, atomic_write_text, validate_safe_out_dir, validate_safe_stem
 
 _ALLOWED_SEQ_EXTENSIONS = {".fasta", ".fa", ".faa", ".fna", ".a3m", ".sto", ".aln", ".txt"}
+_ALLOWED_EXPECTED_EXTENSIONS = {".fasta", ".fa", ".fna", ".json", ".txt"}
+_ALLOWED_SANGER_DIR_EXTENSIONS = {".ab1", ".fasta", ".fa", ".fna", ".fastq", ".fq", ".seq", ".json", ".txt"}
 _MAX_MCP_FILE_BYTES = 10 * 1024 * 1024
+_MAX_MCP_AB1_BYTES = 20 * 1024 * 1024
+_MAX_MCP_SANGER_FILES = 768
 _MAX_MCP_INLINE_CHARS = 10_000_000
 
 
-def _read_safe_fasta_input(fasta_or_path: str) -> str:
-    """Safely accept inline FASTA text or a local regular non-dotfile sequence file path (<=10 MB).
+def _load_safe_sanger_reads_input(
+    reads_or_path: str, eng: SeqCloneEngine, q_cutoff: int = 20
+) -> tuple[str | None, list[dict[str, Any]] | None]:
+    """Accept inline FASTA/FASTQ/JSON Sanger reads OR a safe local file (.ab1/.fastq/.fasta/.json) OR directory of them."""
+    if len(reads_or_path) > _MAX_MCP_INLINE_CHARS:
+        raise ValueError(f"Inline Sanger reads input exceeds {_MAX_MCP_INLINE_CHARS:,} character cap.")
+    raw = reads_or_path.strip()
+    if "\n" not in reads_or_path and not raw.startswith((">", "@", "[", "{")):
+        if raw.startswith(("\\\\?\\", "\\\\.\\", "\\\\", "//")):
+            raise ValueError(f"Refused extended device or UNC network path: {raw}")
+        if len(raw) < 260:
+            p = Path(raw).expanduser()
+            if p.is_symlink():
+                raise ValueError(f"Refused to read symlink Sanger path: {p.name}")
+            if p.exists():
+                resolved = p.resolve()
+                if any(part.startswith(".") for part in resolved.parts):
+                    raise ValueError(f"Refused to read hidden dotfile/dot-directory path: {resolved.name}")
+                if resolved.is_dir():
+                    from seqclone.science.sanger_qc import parse_sanger_reads_text
+
+                    validate_safe_out_dir(resolved)
+                    parsed_reads: list[dict[str, Any]] = []
+                    total_bytes = 0
+                    file_count = 0
+                    for child in sorted(resolved.iterdir()):
+                        if child.is_symlink() or not child.is_file():
+                            continue
+                        if child.name.startswith("."):
+                            continue
+                        suf = child.suffix.lower()
+                        if suf not in _ALLOWED_SANGER_DIR_EXTENSIONS:
+                            continue
+                        file_count += 1
+                        if file_count > _MAX_MCP_SANGER_FILES:
+                            raise ValueError(f"Sanger directory exceeds {_MAX_MCP_SANGER_FILES} files cap.")
+                        fsize = child.stat().st_size
+                        cap = _MAX_MCP_AB1_BYTES if suf == ".ab1" else _MAX_MCP_FILE_BYTES
+                        if fsize > cap:
+                            raise ValueError(f"Sanger file '{child.name}' exceeds local MCP size cap.")
+                        total_bytes += fsize
+                        if total_bytes > 40 * 1024 * 1024:
+                            raise ValueError("Sanger directory total size exceeds 40 MB MCP cap.")
+                        if suf == ".ab1":
+                            parsed_reads.append(eng.parse_ab1(child.read_bytes(), filename_hint=child.name, q_cutoff=q_cutoff))
+                        else:
+                            parsed_reads.extend(parse_sanger_reads_text(child.read_text(encoding="utf-8"), q_cutoff=q_cutoff))
+                    if not parsed_reads:
+                        raise ValueError("No valid Sanger files (.ab1/.fastq/.fasta/.json) found in directory.")
+                    return None, parsed_reads
+                if resolved.is_file():
+                    suf = resolved.suffix.lower()
+                    if suf not in _ALLOWED_SANGER_DIR_EXTENSIONS:
+                        raise ValueError(f"Refused non-Sanger file extension '{suf}'.")
+                    validate_safe_out_dir(resolved.parent)
+                    fsize = resolved.stat().st_size
+                    cap = _MAX_MCP_AB1_BYTES if suf == ".ab1" else _MAX_MCP_FILE_BYTES
+                    if fsize > cap:
+                        raise ValueError(f"Sanger file exceeds local MCP size cap ({fsize} bytes).")
+                    if suf == ".ab1":
+                        return None, [eng.parse_ab1(resolved.read_bytes(), filename_hint=resolved.name, q_cutoff=q_cutoff)]
+                    return resolved.read_text(encoding="utf-8"), None
+    return reads_or_path, None
+
+
+def _read_safe_fasta_input(fasta_or_path: str, allowed_extensions: set[str] | None = None) -> str:
+    """Safely accept inline FASTA/JSON text or a local regular non-dotfile sequence file path (<=10 MB).
 
     Blocks Windows UNC/extended device paths before touching the filesystem (prevents outbound SMB probes),
     symlinks, hidden dotfiles/dot-directories, non-sequence extensions, oversized files, and protected OS/credential dirs.
     """
+    exts = allowed_extensions if allowed_extensions is not None else _ALLOWED_SEQ_EXTENSIONS
     if len(fasta_or_path) > _MAX_MCP_INLINE_CHARS:
         raise ValueError(f"Inline sequence input exceeds {_MAX_MCP_INLINE_CHARS:,} character cap.")
     raw = fasta_or_path.strip()
-    if "\n" not in fasta_or_path and not raw.startswith(">"):
+    if "\n" not in fasta_or_path and not raw.startswith((">", "[", "{")):
         if raw.startswith(("\\\\?\\", "\\\\.\\", "\\\\", "//")):
             raise ValueError(f"Refused extended device or UNC network path: {raw}")
         if len(raw) < 260:
@@ -42,10 +112,10 @@ def _read_safe_fasta_input(fasta_or_path: str) -> str:
                 resolved = p.resolve()
                 if any(part.startswith(".") for part in resolved.parts):
                     raise ValueError(f"Refused to read hidden dotfile/dot-directory path: {resolved.name}")
-                if resolved.suffix.lower() not in _ALLOWED_SEQ_EXTENSIONS:
+                if resolved.suffix.lower() not in exts:
                     raise ValueError(
                         f"Refused to read non-sequence file extension '{resolved.suffix}'. "
-                        f"Allowed: {sorted(_ALLOWED_SEQ_EXTENSIONS)}"
+                        f"Allowed: {sorted(exts)}"
                     )
                 validate_safe_out_dir(resolved.parent)
                 fsize = resolved.stat().st_size
@@ -253,6 +323,63 @@ def build_mcp_server(default_engine: SeqCloneEngine | None = None) -> MCPServer:
             "vhh_hallmark_diff_count": plan["vhh_hallmark_diff_count"],
             "variants": plan["variants"],
             "cloning_fasta": plan["cloning_fasta"],
+            "exported_files": files,
+        }
+
+    @mcp.tool()
+    def verify_sanger_clones(
+        reads_or_path: str,
+        expected_or_path: str | None = None,
+        plate_format: Literal[96, 384] = 96,
+        plate_name: str = "Sanger_QC_Plate",
+        q_cutoff: int = 20,
+        out_dir: str | None = None,
+        stem: str = "sanger_qc",
+    ) -> dict[str, Any]:
+        """Verify Sanger sequencing reads (.ab1/FASTQ/FASTA/JSON or folder) against expected ORFs (clean-room MIT, zero GPL)."""
+        if q_cutoff < 0 or q_cutoff > 60:
+            raise ValueError("q_cutoff must be between 0 and 60.")
+        reads_text, parsed_reads = _load_safe_sanger_reads_input(reads_or_path, eng, q_cutoff=q_cutoff)
+        expected_text = (
+            _read_safe_fasta_input(expected_or_path, allowed_extensions=_ALLOWED_EXPECTED_EXTENSIONS)
+            if expected_or_path
+            else None
+        )
+        with lock:
+            res = eng.verify_sanger_clones(
+                reads_text=reads_text,
+                reads=parsed_reads,
+                expected_text=expected_text,
+                plate_format=plate_format,
+                plate_name=plate_name,
+                q_cutoff=q_cutoff,
+            )
+        files: dict[str, str] = {}
+        if out_dir:
+            safe_dir = validate_safe_out_dir(out_dir)
+            safe_stem = validate_safe_stem(stem)
+            csv_p = atomic_write_text(safe_dir, f"{safe_stem}_sanger_qc.csv", res["report_csv"])
+            svg_p = atomic_write_text(safe_dir, f"{safe_stem}_sanger_plate.svg", res["plate_svg"])
+            js_p = atomic_write_text(
+                safe_dir,
+                f"{safe_stem}_sanger_qc.json",
+                json.dumps({k: v for k, v in res.items() if k not in ("report_csv", "plate_svg")}, indent=2, ensure_ascii=False) + "\n",
+            )
+            files = {"report_csv": str(csv_p), "plate_svg": str(svg_p), "report_json": str(js_p)}
+        return {
+            "plate_name": res["plate_name"],
+            "plate_format": res["plate_format"],
+            "total_reads_ingested": res["total_reads_ingested"],
+            "unmatched_reads": res["unmatched_reads"],
+            "off_plate_wells": res["off_plate_wells"],
+            "clones_verified": res["clones_verified"],
+            "usable_clones": res["usable_clones"],
+            "pass_rate_pct": res["pass_rate_pct"],
+            "constructs_with_usable_clone": res["constructs_with_usable_clone"],
+            "total_constructs_tested": res["total_constructs_tested"],
+            "status_counts": res["status_counts"],
+            "recommended_clones": res["recommended_clones"],
+            "clones": res["clones"],
             "exported_files": files,
         }
 
