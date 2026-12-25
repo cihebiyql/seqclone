@@ -269,6 +269,7 @@ def advise_humanization(
             seen_seqs.add(var_v)
             fasta_entries.append(f">{var_id}\n{var_v}")
 
+        applied_ids = {id(s) for s in applied_sites}
         variants.append(
             {
                 "tier": tier_id,
@@ -279,7 +280,7 @@ def advise_humanization(
                 "length_aa": len(var_v),
                 "mutation_count": len(applied_sites),
                 "mutations": [s["mutation_label"] for s in applied_sites],
-                "preserved_back_mutations": [s["mutation_label"] for s in site_annotations if s not in applied_sites],
+                "preserved_back_mutations": [s["mutation_label"] for s in site_annotations if id(s) not in applied_ids],
                 "cdr_100pct_preserved": cdr_preserved,
                 "humanness_pct": v_ga["humanness_pct"],
                 "target_germline_identity_pct": target_id_pct,
@@ -297,6 +298,16 @@ def advise_humanization(
     vernier_hits = [s for s in site_annotations if s["is_vernier"]]
     vhh_hm_hits = [s for s in site_annotations if s["is_vhh_hallmark"]]
 
+    # Rebase WT liabilities with explicit 1-based `v_domain_pos` inside `v_seq_wt` so downstream FigMOL
+    # mapping never double-shifts coordinates when the input sequence carried a leader/signal peptide!
+    v_start_1based = int(v_range["start"])
+    v_end_1based = int(v_range["end"])
+    wt_liabs_rebased: list[dict[str, Any]] = []
+    for lb in wt_ga["developability_liabilities"]:
+        sp = int(lb["seq_pos"])
+        v_pos = sp - v_start_1based + 1 if v_start_1based <= sp <= v_end_1based else None
+        wt_liabs_rebased.append({**lb, "v_domain_pos": v_pos})
+
     return {
         "name": clean_name,
         "chain_type": chain_type,
@@ -311,8 +322,8 @@ def advise_humanization(
             "pssm_bits_per_pos": wt_ga["pssm_bits_per_pos"],
             "humanization_tier": wt_ga["humanization_tier"],
             "cdrs": wt_num["cdrs"],
-            "liability_count": len(wt_ga["developability_liabilities"]),
-            "developability_liabilities": wt_ga["developability_liabilities"],
+            "liability_count": len(wt_liabs_rebased),
+            "developability_liabilities": wt_liabs_rebased,
         },
         "total_framework_diffs": len(site_annotations),
         "vernier_risk_count": len(vernier_hits),

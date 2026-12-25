@@ -134,7 +134,7 @@ def trim_low_quality_ends(
     if not valid_phred:
         return seq, valid_phred, 0, 0
     if len(seq) < min_len:
-        if max(valid_phred, default=0) < q_cutoff:
+        if (sum(valid_phred) / float(len(valid_phred))) < q_cutoff:
             return "", [], len(seq), 0
         return seq, valid_phred, 0, 0
     cutoff_err = 10.0 ** (-q_cutoff / 10.0)
@@ -154,9 +154,8 @@ def trim_low_quality_ends(
             best_start = cur_start
             best_end = i + 1
     if best_end - best_start < min_len:
-        if max(valid_phred, default=0) < q_cutoff or best_score <= 0.0:
-            return "", [], len(seq), 0
-        return seq, valid_phred, 0, 0
+        # Strict Mott QC failure: NEVER pass an untrimmed noisy trace through when no >= min_len high-Q core exists!
+        return "", [], len(seq), 0
     return seq[best_start:best_end], valid_phred[best_start:best_end], best_start, len(seq) - best_end
 
 
@@ -207,17 +206,16 @@ def parse_ab1_bytes(raw: bytes, filename_hint: str = "sample.ab1", q_cutoff: int
     seq = _clean_sanger_dna(pbas_raw.decode("ascii", errors="strict"))
 
     pcon_raw = tags.get(("PCON", 2))
-    if not pcon_raw:
+    if pcon_raw is None:
         pcon_raw = tags.get(("PCON", 1))
     phred: list[int] | None = None
     if pcon_raw is not None:
-        if len(pcon_raw) == len(seq):
-            # ABIF PCON is 1-byte per base; legacy callers occasionally encode signed int8 (<0 -> byte >= 128) as Q0
-            phred = [0 if b >= 128 else min(93, int(b)) for b in pcon_raw]
-        elif len(pcon_raw) > 0:
+        if len(pcon_raw) != len(seq):
             raise ValueError(
                 f"ABIF .ab1 '{filename_hint}' PCON length ({len(pcon_raw)}) does not match PBAS length ({len(seq)})."
             )
+        # ABIF PCON is 1-byte per base; legacy callers occasionally encode signed int8 (<0 -> byte >= 128) as Q0
+        phred = [0 if b >= 128 else min(93, int(b)) for b in pcon_raw]
 
     smpl_raw = tags.get(("SMPL", 1))
     sample_name = filename_hint.rsplit(".", 1)[0]
@@ -681,14 +679,16 @@ def verify_single_clone(
     pos_map = ab_pos_map if ab_pos_map is not None else _annotate_ab_positions(exp_prot)
 
     alignments: list[dict[str, Any]] = []
-    recomputed_read_qs: list[float] = []
+    total_phred_sum = 0
+    total_phred_bases = 0
     for r in reads:
         rid = str(r.get("read_id") or "read")
         r_seq = _clean_sanger_dna(str(r["sequence"])) if r.get("sequence") else ""
         r_ph = _validate_phred_vector(r_seq, r.get("phred"), read_id=rid)
         r_mean_q = round(sum(r_ph) / float(len(r_ph)), 1) if r_ph else None
-        if r_mean_q is not None:
-            recomputed_read_qs.append(r_mean_q)
+        if r_ph:
+            total_phred_sum += sum(r_ph)
+            total_phred_bases += len(r_ph)
         alignments.append(
             {
                 "read_id": rid,
@@ -953,7 +953,7 @@ def verify_single_clone(
                     }
                 )
 
-    mean_q = round(sum(recomputed_read_qs) / float(len(recomputed_read_qs)), 1) if recomputed_read_qs else None
+    mean_q = round(total_phred_sum / float(total_phred_bases), 1) if total_phred_bases > 0 else None
 
     return {
         "clone_id": clone_id,

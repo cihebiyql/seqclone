@@ -463,3 +463,81 @@ def test_codex_r4_adversarial_long_indels_phred_validation_and_abif_edges(tmp_pa
         with pytest.raises(ValueError, match="symlink"):
             atomic_write_text(link_dir, "out.txt", "hello")
 
+
+def test_claude_signoff_p1_and_p2_regressions() -> None:
+    """Regression tests covering every real P1 and P2 caught in the Final Claude Sign-Off Audit."""
+    import struct
+
+    from seqclone.science.figmol_bridge import build_figmol_annotation_bundle
+    from seqclone.science.humanization import advise_humanization
+    from seqclone.science.msa import analyze_msa
+    from seqclone.science.sanger_qc import trim_low_quality_ends
+
+    ref = _demo_ref_dna()
+
+    # 1. Claude Shard 1 P1-1: Dead 300-bp Q5 trace with a SINGLE Q25 spike MUST hard-fail to empty (NOT pass untrimmed!)
+    noisy_seq = "ACGT" * 75
+    noisy_phred = [5] * 300
+    noisy_phred[150] = 25
+    t_seq, t_ph, t5, t3 = trim_low_quality_ends(noisy_seq, noisy_phred, q_cutoff=20, min_len=20)
+    assert (t_seq, t_ph, t5, t3) == ("", [], 300, 0)
+
+    ab1_spike = build_synthetic_ab1_bytes("D1_DeadSpike", noisy_seq, noisy_phred)
+    parsed_spike = parse_ab1_bytes(ab1_spike, filename_hint="D1_DeadSpike.ab1", q_cutoff=20)
+    assert parsed_spike["low_quality_failed"] is True and parsed_spike["sequence"] == ""
+    c_spike = verify_single_clone(
+        clone_id="D1", well="D1", construct_id="V", reference_orf_dna=ref, reads=[parsed_spike]
+    )
+    assert c_spike["status"] == "INCOMPLETE_COVERAGE" and c_spike["coverage_pct"] == 0.0
+
+    # 2. Claude Shard 1 P2-1: Present-but-zero-length PCON tag in ABIF .ab1 MUST raise ValueError (never silently disable Mott trim!)
+    seq_b = ref[:120].encode("ascii")
+    dir_entries = bytearray()
+    dir_entries.extend(struct.pack(">4sihhiiii", b"PBAS", 2, 2, 1, len(seq_b), len(seq_b), 128, 0))
+    dir_entries.extend(struct.pack(">4sihhii", b"PCON", 2, 2, 1, 0, 0) + b"\x00\x00\x00\x00" + struct.pack(">i", 0))
+    dir_off = 128 + len(seq_b)
+    root_entry = struct.pack(">4sihhiiii", b"tdir", 1, 1023, 28, 2, len(dir_entries), dir_off, 0)
+    ab1_empty_pcon = (b"ABIF" + struct.pack(">H", 101) + root_entry).ljust(128, b"\x00") + seq_b + bytes(dir_entries)
+    with pytest.raises(ValueError, match="PCON length"):
+        parse_ab1_bytes(ab1_empty_pcon, filename_hint="empty_pcon.ab1")
+
+    # 3. Claude Shard 1 P2-2: Base-length-weighted mean_phred_q across reads (40 bp @ Q50 + 329 bp @ Q20 != unweighted 35.0!)
+    r_short = {"read_id": "short_q50", "sequence": ref[:40], "phred": [50] * 40}
+    r_long = {"read_id": "long_q20", "sequence": ref[40:], "phred": [20] * (len(ref) - 40)}
+    c_weighted = verify_single_clone(
+        clone_id="wtq", well="D2", construct_id="V", reference_orf_dna=ref, reads=[r_short, r_long]
+    )
+    expected_w_q = round((40 * 50 + (len(ref) - 40) * 20) / float(len(ref)), 1)
+    assert c_weighted["mean_phred_q"] == expected_w_q
+    assert c_weighted["mean_phred_q"] < 26.0
+
+    # 4. Claude Shard 1 P2-4a: Leader-bearing antibody in humanization -> figmol_bridge MUST NOT double-shift WT liabilities!
+    leader = "MGWSCIILFLVATATGVHS"  # 19-aa signal peptide
+    # VHH with an NG deamidation liability inside CDR/FR
+    vhh_with_liab = (
+        "QVQLVESGGGLVQAGGSLRLSCAASGRTFSSYAMGWFRQAPGKEREFVAAISWNGGSTYYADSVKGRFTISRDNAKNTVYLQMNSLKPEDTAVYYCAADRRGYYGSGSYDYWGQGTQVTVSS"
+    )
+    full_with_leader = leader + vhh_with_liab
+    hum_plan = advise_humanization(full_with_leader, name="LeaderVHH")
+    msa_full = analyze_msa(f">LeaderVHH\n{full_with_leader}\n>LeaderVHH_mut\n{full_with_leader}\n")
+    # Pass humanization_plan + msa_full WITHOUT antibody_result (exact path Claude flagged!)
+    bundle = build_figmol_annotation_bundle(
+        chain="H",
+        construct_id="LeaderVHH",
+        msa_analysis=msa_full,
+        antibody_result=None,
+        humanization_plan=hum_plan,
+    )
+    ng_pos_in_full = full_with_leader.index("NG") + 1  # 1-based position of 'N' in full sequence
+    liab_positions = [r["seq_pos"] for r in bundle["residues"] if any("NG" in x for x in r["liabilities"])]
+    assert ng_pos_in_full in liab_positions, f"Expected liability at {ng_pos_in_full}, got {liab_positions}"
+    assert (ng_pos_in_full + len(leader)) not in liab_positions
+
+    # 5. Claude Shard 1 P2-4b: Ambiguous duplicate substring in _align_offset MUST raise ValueError!
+    tandem_msa = analyze_msa(f">Tandem\n{vhh_with_liab + vhh_with_liab}\n>Tandem2\n{vhh_with_liab + vhh_with_liab}\n")
+    with pytest.raises(ValueError, match="Ambiguous coordinate alignment"):
+        build_figmol_annotation_bundle(
+            chain="H", construct_id="Tandem", msa_analysis=tandem_msa, humanization_plan=hum_plan
+        )
+
+

@@ -97,6 +97,10 @@ def build_figmol_annotation_bundle(
             return 0
         idx = ref_seq.find(sub_seq)
         if idx >= 0:
+            if ref_seq.find(sub_seq, idx + 1) >= 0:
+                raise ValueError(
+                    f"Ambiguous coordinate alignment: {label} ({len(sub_seq)} aa) occurs multiple times in reference sequence."
+                )
             return idx
         raise ValueError(
             f"Sequence coordinate mismatch: {label} ({len(sub_seq)} aa) does not align to reference sequence "
@@ -129,8 +133,11 @@ def build_figmol_annotation_bundle(
         if not liab_by_pos:
             wt_liabs = (humanization_plan.get("wt") or {}).get("developability_liabilities") or []
             for lb in wt_liabs:
-                # WT liability `seq_pos` is relative to input sequence; map safely via ab_offset if available
-                sp = int(lb["seq_pos"]) + (ab_offset if ab_seq else hum_offset)
+                # Prefer explicit V-domain-relative `v_domain_pos` (+ `hum_offset`) to prevent double-shifting leader-bearing inputs!
+                if lb.get("v_domain_pos") is not None:
+                    sp = int(lb["v_domain_pos"]) + hum_offset
+                else:
+                    sp = int(lb["seq_pos"]) + (ab_offset if ab_seq else hum_offset)
                 if 1 <= sp <= len(ref_seq):
                     liab_by_pos.setdefault(sp, []).append(f"{lb['type']}({lb['motif']})")
 

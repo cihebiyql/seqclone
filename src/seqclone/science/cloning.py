@@ -525,18 +525,21 @@ def optimize_and_derisk_cds(
         for zone_codons in zones:
             z_start = min(zone_codons) * 3
             z_end = (max(zone_codons) + 1) * 3
+            # Widen scan slice by 5 bp into adjacent codon boundary so 6-bp palindromes straddling codon 8/9 are caught
+            scan_start = max(0, z_start - 5) if z_start > 0 else 0
+            scan_end = min(len(codons) * 3, z_end + 5) if z_end < len(codons) * 3 else z_end
             for _ in range(4):
-                sub = "".join(codons)[z_start:z_end]
+                sub = "".join(codons)[scan_start:scan_end]
                 pal_pos = -1
                 for k in range(0, max(0, len(sub) - 5)):
                     hexamer = sub[k : k + 6]
                     if hexamer == reverse_complement(hexamer):
-                        pal_pos = z_start + k
+                        pal_pos = scan_start + k
                         break
                 if pal_pos < 0:
                     break
-                c_lo = pal_pos // 3
-                c_hi = min(len(codons) - 1, (pal_pos + 5) // 3)
+                c_lo = max(min(zone_codons), pal_pos // 3)
+                c_hi = min(max(zone_codons), (pal_pos + 5) // 3)
                 broke = False
                 for ci in range(c_lo, c_hi + 1):
                     orig = codons[ci]
@@ -546,7 +549,7 @@ def optimize_and_derisk_cds(
                             continue
                         codons[ci] = alt
                         cand_dna = "".join(codons)
-                        cand_sub = cand_dna[z_start:z_end]
+                        cand_sub = cand_dna[scan_start:scan_end]
                         still_pal = any(
                             cand_sub[k : k + 6] == reverse_complement(cand_sub[k : k + 6])
                             for k in range(0, max(0, len(cand_sub) - 5))
