@@ -629,7 +629,9 @@ export function MsaCanvasViewer({
                 QC: {hoveredWetlab.rec.qc_status}
                 {hoveredWetlab.rec.qc_status_raw && hoveredWetlab.rec.qc_status === 'UNRECOGNIZED'
                   ? ` (${hoveredWetlab.rec.qc_status_raw})`
-                  : ''}
+                  : hoveredWetlab.rec.qc_status_source === 'inferred_from_metrics'
+                    ? ' (inferred)'
+                    : ''}
               </span>
               <span>
                 Affinity:{' '}

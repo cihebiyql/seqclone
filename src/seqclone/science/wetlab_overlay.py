@@ -45,6 +45,7 @@ _QC_SEVERITY: dict[str, int] = {
 _NA_TOKENS = frozenset({"", "na", "n/a", "nan", "none", "null", "-", "nd"})
 
 _UNIT_TO_NM: dict[str, tuple[str, float]] = {
+    "fm": ("fM", 1e-6),
     "pm": ("pM", 1e-3),
     "nm": ("nM", 1.0),
     "um": ("uM", 1e3),
@@ -67,14 +68,14 @@ _AFFINITY_HEADER_RE = re.compile(
     r"^(?:(?:spr|bli|elisa|htrf|mst|cell|assay)[_\s]+)?"
     r"(kd|ki|ic50|ec50|xc50)"
     r"(?:"
-    r"[_\s]*(?:[\(\[]\s*(pm|nm|um|mm|m)\s*[\)\]]|[_\s]+(pm|nm|um|mm|m))(?:_(upper|lower)_bound)?"
-    r"|_(upper|lower)_bound_(pm|nm|um|mm|m)"
+    r"[_\s]*(?:[\(\[]\s*(fm|pm|nm|um|mm|m)\s*[\)\]]|[_\s]+(fm|pm|nm|um|mm|m))(?:_(upper|lower)_bound)?"
+    r"|_(upper|lower)_bound_(fm|pm|nm|um|mm|m)"
     r"|_(upper|lower)_bound"
     r")?$"
 )
 
 _AFFINITY_VALUE_RE = re.compile(
-    r"^\s*(>=|<=|>|<|≥|≤)?\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(pm|nm|um|µm|μm|mm|m)?\s*$",
+    r"^\s*(>=|<=|>|<|≥|≤)?\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(fm|pm|nm|um|µm|μm|mm|m)?\s*$",
     re.IGNORECASE,
 )
 
@@ -140,7 +141,7 @@ def _parse_affinity_measurement(
     if not m:
         raise ValueError(
             f"Invalid affinity value {raw!r} in column '{col_name}'. "
-            "Expected a positive finite number with optional censoring prefix (>, >=, <, <=) and unit (pM, nM, uM, mM, M)."
+            "Expected a positive finite number with optional censoring prefix (>, >=, <, <=) and unit (fM, pM, nM, uM, mM, M)."
         )
 
     op_raw, num_str, inline_unit_raw = m.group(1), m.group(2), m.group(3)
@@ -401,6 +402,11 @@ def _infer_qc_from_metrics(
                 fail_reasons.append(f"INFERRED_QC:CENSORED_WEAK_{metric.upper()}")
             else:
                 warn_reasons.append(f"INFERRED_QC:CENSORED_UNBOUNDED_{metric.upper()}")
+        elif censoring == "upper_bound":
+            # Left-censored (< / <= U): true value is in (0, U].
+            # Guaranteed PASS only when U <= warn_cut; when U > warn_cut it spans thresholds -> WARN, NEVER FAIL!
+            if val > warn_cut:
+                warn_reasons.append(f"INFERRED_QC:CENSORED_UNCERTAIN_{metric.upper()}")
         elif val > fail_cut:
             fail_reasons.append(f"INFERRED_QC:WEAK_{metric.upper()}")
         elif val > warn_cut:
@@ -570,7 +576,11 @@ def _enrich_record(
     }
 
 
-def _extract_row_inputs(row: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, Any]], list[tuple[str, dict[str, Any]]]]:
+def _extract_row_inputs(
+    row: dict[str, Any],
+    *,
+    default_xc50_metric: str | None = None,
+) -> tuple[dict[str, Any], list[tuple[str, Any]], list[tuple[str, dict[str, Any]]]]:
     """Map a raw CSV/TSV/JSON row into canonical non-affinity fields, ordered QC candidates, and parsed affinity values."""
     low_items: list[tuple[str, str, Any]] = [(str(k), str(k).strip().lower(), v) for k, v in row.items() if k is not None]
     low_map: dict[str, Any] = {}
@@ -584,6 +594,10 @@ def _extract_row_inputs(row: dict[str, Any]) -> tuple[dict[str, Any], list[tuple
             if al in low_map and low_map[al] is not None and str(low_map[al]).strip() != "":
                 mapped[canonical] = low_map[al]
                 break
+
+    # AssayLink interoperability: route generic `xc50_*` column using explicit `xc50_metric` (IC50/EC50/Ki/Kd)
+    xc50_metric_raw = str(low_map.get("xc50_metric") or default_xc50_metric or "").strip().lower()
+    xc50_routed_metric = xc50_metric_raw if xc50_metric_raw in ("ic50", "ec50", "ki", "kd") else None
 
     # Collect all QC columns in canonical priority order
     qc_candidates: list[tuple[str, Any]] = []
@@ -599,6 +613,8 @@ def _extract_row_inputs(row: dict[str, Any]) -> tuple[dict[str, Any], list[tuple
         if classified is None:
             continue
         metric, col_unit, bound_hint = classified
+        if metric == "xc50" and xc50_routed_metric is not None:
+            metric = xc50_routed_metric
         meas = _parse_affinity_measurement(
             v,
             metric=metric,
@@ -625,9 +641,12 @@ def parse_wetlab_assay_data(text: str) -> dict[str, Any]:
 
     if raw.startswith("{") or raw.startswith("["):
         data = json.loads(raw)
+        default_xc50_metric: str | None = None
         if isinstance(data, dict):
             schema_id = str(data.get("schema") or "")
             source_format = schema_id or "json_object"
+            if data.get("xc50_metric"):
+                default_xc50_metric = str(data.get("xc50_metric"))
             rows = data.get("constructs") or data.get("samples") or data.get("rows") or []
             if not isinstance(rows, list):
                 raise ValueError("JSON wet-lab object must contain a `constructs` or `rows` list.")
@@ -640,7 +659,7 @@ def parse_wetlab_assay_data(text: str) -> dict[str, Any]:
         for item in rows:
             if not isinstance(item, dict):
                 continue
-            mapped, qc_cands, aff_meas = _extract_row_inputs(item)
+            mapped, qc_cands, aff_meas = _extract_row_inputs(item, default_xc50_metric=default_xc50_metric)
             if mapped.get("construct_id") or mapped.get("well"):
                 records.append(
                     _enrich_record(
@@ -697,20 +716,149 @@ def parse_wetlab_assay_data(text: str) -> dict[str, Any]:
     }
 
 
+def _point_compatible_with_bound(pt_val: float, bound: dict[str, Any]) -> bool:
+    b_val = float(bound["value_nm"])
+    op = str(bound["operator"])
+    tol = 1e-12 * max(abs(pt_val), abs(b_val), 1.0)
+    if op == "<":
+        return pt_val < b_val - tol
+    if op == "<=":
+        return pt_val <= b_val + tol
+    if op == ">":
+        return pt_val > b_val + tol
+    if op == ">=":
+        return pt_val >= b_val - tol
+    return True
+
+
+def _bounds_compatible(lb: dict[str, Any], ub: dict[str, Any]) -> bool:
+    l_val = float(lb["value_nm"])
+    u_val = float(ub["value_nm"])
+    tol = 1e-12 * max(abs(l_val), abs(u_val), 1.0)
+    if l_val < u_val - tol:
+        return True
+    if abs(l_val - u_val) <= tol:
+        return str(lb["operator"]) == ">=" and str(ub["operator"]) == "<="
+    return False
+
+
+def _merge_metric_entries(
+    m_key: str,
+    entries: list[dict[str, Any]],
+    *,
+    cid_label: str,
+    warnings: list[str],
+    alarms: list[str],
+) -> tuple[dict[str, Any], float | None, float | None, float | None]:
+    """Combine replicate point estimates and censored bounds for a single physical metric without losing information.
+
+    Rules:
+      1. Multiple finite point estimates -> geometric mean (preserving `replicates` and `range_nm`; warn if >=10x spread).
+      2. Point estimate + compatible bound (e.g. 10 nM + <50 nM, or 5000 nM + >50 nM) -> retain point estimate without conflict.
+      3. Point estimate + contradictory bound (e.g. 180 nM + <=50 nM) -> flag conflict and retain BOTH scalar observations.
+      4. Bounds only -> keep tightest upper/lower bounds and flag contradiction if lower bound exceeds upper bound.
+    """
+    points = [e for e in entries if e["censoring"] == "none"]
+    ubs = [e for e in entries if e["censoring"] == "upper_bound"]
+    lbs = [e for e in entries if e["censoring"] == "lower_bound"]
+
+    if points:
+        p_vals = [float(p["value_nm"]) for p in points]
+        if len(p_vals) == 1:
+            est_val = p_vals[0]
+            chosen = dict(points[0])
+        else:
+            est_val = _sig_float(math.exp(sum(math.log(v) for v in p_vals) / float(len(p_vals))))
+            val_min, val_max = min(p_vals), max(p_vals)
+            base_meas = {
+                "metric": m_key,
+                "metric_label": _METRIC_LABELS[m_key],
+                "value_nm": est_val,
+                "raw_value": f"gmean({', '.join(str(p['raw_value']) for p in points)})",
+                "source_unit": "nM",
+                "censored": False,
+                "censoring": "none",
+                "operator": "=",
+                "sort_key": [0, est_val, 0],
+                "aggregation": "geometric_mean",
+                "replicates": p_vals,
+                "replicate_count": len(p_vals),
+                "range_nm": [val_min, val_max],
+            }
+            col_c, lbl_c, scale_c, style_c = _affinity_style_and_color(base_meas)
+            chosen = {
+                **base_meas,
+                "label": lbl_c,
+                "color": col_c,
+                "color_scale": scale_c,
+                "style": style_c,
+            }
+            if val_max / max(val_min, 1e-300) >= 10.0:
+                warnings.append(
+                    f"Large (>=10-fold) {m_key.upper()} replicate spread across merged rows for construct '{cid_label}' "
+                    f"(range {val_min}–{val_max} nM; geometric mean {lbl_c})."
+                )
+                spread_tag = f"WETLAB:REPLICATE_SPREAD({m_key.upper()})"
+                if spread_tag not in alarms:
+                    alarms.append(spread_tag)
+
+        ub_val = min(float(b["value_nm"]) for b in ubs) if ubs else None
+        lb_val = max(float(b["value_nm"]) for b in lbs) if lbs else None
+        conflicting = [b for b in (*ubs, *lbs) if not _point_compatible_with_bound(est_val, b)]
+        if conflicting:
+            chosen["conflict"] = True
+            chosen["conflicting_bounds"] = conflicting
+            warnings.append(
+                f"Contradictory {m_key.upper()} observations across merged rows for construct '{cid_label}': "
+                f"point estimate {chosen['label']} conflicts with {', '.join(str(b['label']) for b in conflicting)}; "
+                "both point estimate and censored bound scalars retained."
+            )
+            conflict_tag = f"WETLAB:BOUND_CONFLICT({m_key.upper()})"
+            if conflict_tag not in alarms:
+                alarms.append(conflict_tag)
+        return chosen, est_val, ub_val, lb_val
+
+    tightest_ub = min(ubs, key=lambda b: (float(b["value_nm"]), 0 if b["operator"] == "<" else 1)) if ubs else None
+    tightest_lb = max(lbs, key=lambda b: (float(b["value_nm"]), 1 if b["operator"] == ">" else 0)) if lbs else None
+    ub_val = float(tightest_ub["value_nm"]) if tightest_ub else None
+    lb_val = float(tightest_lb["value_nm"]) if tightest_lb else None
+
+    if tightest_lb is not None and tightest_ub is not None:
+        chosen = dict(tightest_lb)
+        if _bounds_compatible(tightest_lb, tightest_ub):
+            chosen["interval_nm"] = [lb_val, ub_val]
+        else:
+            chosen["conflict"] = True
+            chosen["conflicting_bounds"] = [tightest_ub]
+            warnings.append(
+                f"Contradictory {m_key.upper()} bounds across merged rows for construct '{cid_label}': "
+                f"{tightest_lb['label']} conflicts with {tightest_ub['label']}; both bounds retained."
+            )
+            conflict_tag = f"WETLAB:BOUND_CONFLICT({m_key.upper()})"
+            if conflict_tag not in alarms:
+                alarms.append(conflict_tag)
+        return chosen, None, ub_val, lb_val
+
+    single = tightest_ub if tightest_ub is not None else tightest_lb
+    assert single is not None
+    return dict(single), None, ub_val, lb_val
+
+
 def _merge_construct_records(recs: list[dict[str, Any]]) -> dict[str, Any]:
     """Merge multiple assay rows (e.g. cross-plate SPR + cell assay) for the same construct_id safely.
 
     Never lets a later row silently drop an earlier row's metrics or wash out FAIL/UNRECOGNIZED to PASS:
       - QC precedence: FAIL > UNRECOGNIZED > WARN > PASS > UNMEASURED (with explicit conflict warning)
       - Non-conflicting metrics (e.g. Kd from Plate 1 + EC50 from Plate 2) are all preserved
-      - Conflicting measurements on the same metric retain the most conservative (worst) value, emit a warning,
-        and keep all raw source rows under `source_records`.
+      - Same-metric point replicates aggregate via geometric mean; compatible bounds defer to point estimates;
+        contradictory bounds flag conflict and preserve both scalars and `source_records`.
     """
     if len(recs) == 1:
         return recs[0]
 
     cid = next((str(r.get("construct_id") or "").strip() for r in recs if r.get("construct_id")), "")
     first = recs[0]
+    cid_label = cid or str(first.get("well") or "construct")
     warnings: list[str] = []
     alarms: list[str] = []
     for r in recs:
@@ -729,43 +877,38 @@ def _merge_construct_records(recs: list[dict[str, Any]]) -> dict[str, Any]:
     non_unm_qcs = [str(r.get("qc_status") or "UNMEASURED") for r in recs if r.get("qc_status") != "UNMEASURED"]
     if len(set(non_unm_qcs)) > 1:
         warnings.append(
-            f"Merged {len(recs)} rows for construct '{cid or first.get('well')}' with conflicting QC statuses "
+            f"Merged {len(recs)} rows for construct '{cid_label}' with conflicting QC statuses "
             f"({', '.join(non_unm_qcs)}); retained strictest '{qc}'."
         )
         if "QC:MERGED_ROW_CONFLICT" not in alarms:
             alarms.append("QC:MERGED_ROW_CONFLICT")
 
-    # 2. Merge affinity metrics independently per physical quantity (conservative worst on duplicate conflicts)
+    # 2. Merge affinity metrics independently per physical quantity
     merged_affinity_metrics: dict[str, dict[str, Any]] = {}
     metric_scalars: dict[str, float | None] = {}
     for m_key in _METRIC_PRIORITY:
-        entries = [r["affinity_metrics"][m_key] for r in recs if m_key in (r.get("affinity_metrics") or {})]
+        entries: list[dict[str, Any]] = []
+        for r in recs:
+            am = (r.get("affinity_metrics") or {}).get(m_key)
+            if am is not None:
+                entries.append(am)
         if not entries:
             metric_scalars[f"{m_key}_nm"] = None
             metric_scalars[f"{m_key}_nm_upper_bound"] = None
             metric_scalars[f"{m_key}_nm_lower_bound"] = None
             continue
 
-        distinct_sigs = {(e["censoring"], e["value_nm"]) for e in entries}
-        # Most conservative (worst) measurement by sort_key (higher value or right-censored '>' wins)
-        chosen = max(entries, key=lambda e: tuple(e["sort_key"]))
-        if len(distinct_sigs) > 1:
-            warnings.append(
-                f"Conflicting {m_key.upper()} measurements across merged rows for construct '{cid or first.get('well')}'; "
-                f"retained most conservative value ({chosen['label']}) and preserved all rows in 'source_records'."
-            )
-            tag = f"WETLAB:DUPLICATE_METRIC_CONFLICT({m_key.upper()})"
-            if tag not in alarms:
-                alarms.append(tag)
-
+        chosen, pt_v, ub_v, lb_v = _merge_metric_entries(
+            m_key,
+            entries,
+            cid_label=cid_label,
+            warnings=warnings,
+            alarms=alarms,
+        )
         merged_affinity_metrics[m_key] = chosen
-        metric_scalars[f"{m_key}_nm"] = chosen["value_nm"] if chosen["censoring"] == "none" else None
-        metric_scalars[f"{m_key}_nm_upper_bound"] = (
-            chosen["value_nm"] if chosen["censoring"] == "upper_bound" else None
-        )
-        metric_scalars[f"{m_key}_nm_lower_bound"] = (
-            chosen["value_nm"] if chosen["censoring"] == "lower_bound" else None
-        )
+        metric_scalars[f"{m_key}_nm"] = pt_v
+        metric_scalars[f"{m_key}_nm_upper_bound"] = ub_v
+        metric_scalars[f"{m_key}_nm_lower_bound"] = lb_v
 
     primary_affinity: dict[str, Any] | None = None
     for m_key in _METRIC_PRIORITY:
@@ -889,6 +1032,7 @@ def map_wetlab_to_sequences(
     exact_to_norm: dict[str, str] = {}
     by_plate_well: dict[tuple[str, str], dict[str, Any]] = {}
     bare_well_records: dict[str, list[dict[str, Any]]] = {}
+    grouped_record_ids: set[int] = set()
 
     for rec in records:
         cid = rec.get("construct_id") or ""
@@ -912,6 +1056,7 @@ def map_wetlab_to_sequences(
             nk = _norm_id_key(cid)
             by_norm_groups.setdefault(nk, []).append(rec)
             exact_to_norm[cid] = nk
+            grouped_record_ids.add(id(rec))
 
     merged_by_norm: dict[str, dict[str, Any]] = {}
     merged_construct_ids: list[str] = []
@@ -931,6 +1076,7 @@ def map_wetlab_to_sequences(
     ambiguous_wells = sorted(w for w, recs in bare_well_records.items() if len(recs) > 1)
 
     matched: dict[str, dict[str, Any]] = {}
+    reverse_merged_records: list[dict[str, Any]] = []
     for sid in sequence_ids:
         hit = by_exact.get(sid)
         if hit is None:
@@ -958,10 +1104,24 @@ def map_wetlab_to_sequences(
                         candidates.append(by_plate_well[("", w_u)])
             if candidates:
                 hit = _merge_construct_records(candidates)
+                reverse_merged_records.append(hit)
+                for cand in candidates:
+                    grouped_record_ids.add(id(cand))
                 if len(candidates) > 1 and sid not in merged_construct_ids:
                     merged_construct_ids.append(sid)
         if hit is not None:
             matched[sid] = hit
+
+    # Compute construct-level qc_counts strictly after multi-row / cross-plate merging
+    qc_counts = {"PASS": 0, "WARN": 0, "FAIL": 0, "UNMEASURED": 0, "UNRECOGNIZED": 0}
+    construct_level_records: list[dict[str, Any]] = [
+        *merged_by_norm.values(),
+        *reverse_merged_records,
+        *(r for r in records if id(r) not in grouped_record_ids),
+    ]
+    for r in construct_level_records:
+        st = str(r.get("qc_status") or "UNMEASURED")
+        qc_counts[st] = qc_counts.get(st, 0) + 1
 
     all_warnings = list(dict.fromkeys([*(assay_parsed.get("warnings") or []), *merge_warnings]))
 
@@ -972,7 +1132,7 @@ def map_wetlab_to_sequences(
         "matched_count": len(matched),
         "ambiguous_wells": ambiguous_wells,
         "merged_construct_ids": sorted(merged_construct_ids),
-        "qc_counts": assay_parsed.get("qc_counts", {}),
+        "qc_counts": qc_counts,
         "warnings": all_warnings,
         "by_sequence_id": matched,
         "records": records,

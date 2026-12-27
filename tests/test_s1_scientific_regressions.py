@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -435,7 +436,7 @@ def test_audit_2_multi_row_and_cross_plate_same_construct_merges_without_fail_wa
     assert len(rec["source_records"]) == 2
     assert "Nb_Var_01" in out["merged_construct_ids"]
 
-    # UNRECOGNIZED must also never be washed out by a later PASS row; duplicate Kd conflict keeps conservative worst
+    # UNRECOGNIZED must also never be washed out by a later PASS row; wide Kd spread aggregates via geometric mean + warns
     csv_dup = "\n".join(
         [
             "construct_id,kd_nm,overall_qc",
@@ -446,7 +447,8 @@ def test_audit_2_multi_row_and_cross_plate_same_construct_merges_without_fail_wa
     out_dup = map_wetlab_to_sequences(parse_wetlab_assay_data(csv_dup), ["Nb_Dup"])
     rec_dup = out_dup["by_sequence_id"]["Nb_Dup"]
     assert rec_dup["qc_status"] == "UNRECOGNIZED"
-    assert rec_dup["kd_nm"] == pytest.approx(5000.0)
+    assert rec_dup["kd_nm"] == pytest.approx(math.sqrt(5000.0 * 0.85), rel=1e-4)
+    assert rec_dup["affinity_metrics"]["kd"]["range_nm"] == [0.85, 5000.0]
     assert any("KD" in w.upper() for w in rec_dup["warnings"])
 
 
@@ -520,3 +522,150 @@ def test_audit_6_all_x_and_all_gap_columns_never_emit_esmc_proxy_1_0():
     ]
     # Only col 0 (all A) and col 5 (1 A + 9 X) have positive standard-AA conservation
     assert len(teal_bars) == 2
+
+
+# ==============================================================================
+# PROTEIN-DESIGN REVIEWER BLOCKING & HIGH-VALUE REGRESSIONS
+# ==============================================================================
+
+
+def test_reviewer_1_upper_bound_qc_inference_never_marks_kd_le_300_as_fail():
+    csv_text = "\n".join(
+        [
+            "construct_id,kd_nm,ic50_nm",
+            "C_Le300,<=300,",
+            "C_Lt100,<100,",
+            "C_Le50,<=50,",
+            "C_Lt1,<1,",
+            "C_IC50_Le2000,,<=2000",
+            "C_IC50_Le80,,<=80",
+        ]
+    )
+    by_id = {r["construct_id"]: r for r in parse_wetlab_assay_data(csv_text)["records"]}
+
+    # Kd <= 300 nM spans (0, 300]: MUST NOT infer FAIL; at most WARN with CENSORED_UNCERTAIN_KD
+    assert by_id["C_Le300"]["qc_status"] == "WARN"
+    assert by_id["C_Le300"]["qc_status_source"] == "inferred_from_metrics"
+    assert "INFERRED_QC:CENSORED_UNCERTAIN_KD" in by_id["C_Le300"]["qc_alarms"]
+
+    assert by_id["C_Lt100"]["qc_status"] == "WARN"
+    assert "INFERRED_QC:CENSORED_UNCERTAIN_KD" in by_id["C_Lt100"]["qc_alarms"]
+
+    # Upper bound <= warn_cut guarantees true value is within threshold -> PASS
+    assert by_id["C_Le50"]["qc_status"] == "PASS"
+    assert by_id["C_Lt1"]["qc_status"] == "PASS"
+
+    # IC50 <= 2000 nM (> 100 nM warn_cut) -> WARN (not FAIL); IC50 <= 80 nM -> PASS
+    assert by_id["C_IC50_Le2000"]["qc_status"] == "WARN"
+    assert "INFERRED_QC:CENSORED_UNCERTAIN_IC50" in by_id["C_IC50_Le2000"]["qc_alarms"]
+    assert by_id["C_IC50_Le80"]["qc_status"] == "PASS"
+
+
+def test_reviewer_2_merge_point_replicates_compatible_and_contradictory_bounds():
+    # (a) Finite point replicates (10 nM + 30 nM) -> geometric mean + replicates/range preserved, no false conflict
+    csv_rep = "construct_id,kd_nm,overall_qc\nC_Rep,10,PASS\nC_Rep,30,PASS\n"
+    rec_rep = map_wetlab_to_sequences(parse_wetlab_assay_data(csv_rep), ["C_Rep"])["by_sequence_id"]["C_Rep"]
+    assert rec_rep["kd_nm"] == pytest.approx(math.sqrt(10.0 * 30.0), rel=1e-4)
+    assert rec_rep["affinity_metrics"]["kd"]["aggregation"] == "geometric_mean"
+    assert rec_rep["affinity_metrics"]["kd"]["replicates"] == [10.0, 30.0]
+    assert rec_rep["affinity_metrics"]["kd"]["range_nm"] == [10.0, 30.0]
+    assert rec_rep["warnings"] == []
+
+    # (b1) Compatible point + upper bound (10 nM + < 50 nM) -> keep point 10 nM, NO conflict
+    csv_compat_ub = "construct_id,kd_nm,overall_qc\nC_UB,10,PASS\nC_UB,<50,PASS\n"
+    rec_ub = map_wetlab_to_sequences(parse_wetlab_assay_data(csv_compat_ub), ["C_UB"])["by_sequence_id"]["C_UB"]
+    assert rec_ub["kd_nm"] == pytest.approx(10.0)
+    assert rec_ub["primary_affinity"]["censored"] is False
+    assert rec_ub["primary_affinity"]["value_nm"] == pytest.approx(10.0)
+    assert rec_ub["warnings"] == []
+
+    # (b2) Compatible point + looser lower bound (5000 nM + > 50 nM) -> keep 5000 nM (NOT >50!), NO conflict
+    csv_compat_lb = "construct_id,kd_nm,overall_qc\nC_LB,5000,FAIL\nC_LB,>50,FAIL\n"
+    rec_lb = map_wetlab_to_sequences(parse_wetlab_assay_data(csv_compat_lb), ["C_LB"])["by_sequence_id"]["C_LB"]
+    assert rec_lb["kd_nm"] == pytest.approx(5000.0)
+    assert rec_lb["primary_affinity"]["censored"] is False
+    assert rec_lb["primary_affinity"]["label"] == "Kd=5000 nM"
+    assert rec_lb["warnings"] == []
+
+    # (c) Contradictory point + upper bound (180 nM + <= 50 nM) -> flag conflict AND retain BOTH scalars!
+    csv_contra = "construct_id,kd_nm,overall_qc\nC_Contra,180,WARN\nC_Contra,<=50,WARN\n"
+    rec_contra = map_wetlab_to_sequences(parse_wetlab_assay_data(csv_contra), ["C_Contra"])["by_sequence_id"]["C_Contra"]
+    assert rec_contra["kd_nm"] == pytest.approx(180.0)
+    assert rec_contra["kd_nm_upper_bound"] == pytest.approx(50.0)
+    assert rec_contra["affinity_metrics"]["kd"]["conflict"] is True
+    assert any("conflict" in w.lower() for w in rec_contra["warnings"])
+    assert any("BOUND_CONFLICT" in a for a in rec_contra["qc_alarms"])
+
+
+def test_reviewer_3_assaylink_xc50_metric_routes_to_ic50_and_ec50():
+    assaylink_json = json.dumps(
+        {
+            "schema": "assaylink.figmol_wetlab_overlay.v1",
+            "constructs": [
+                {"construct_id": "A_IC50", "xc50_nm": 12.5, "xc50_metric": "IC50", "overall_qc": "PASS"},
+                {"construct_id": "A_EC50", "xc50_nm": 8.0, "xc50_metric": "EC50", "overall_qc": "PASS"},
+            ],
+        }
+    )
+    parsed = parse_wetlab_assay_data(assaylink_json)
+    by_id = {r["construct_id"]: r for r in parsed["records"]}
+
+    assert by_id["A_IC50"]["ic50_nm"] == pytest.approx(12.5)
+    assert by_id["A_IC50"]["xc50_nm"] is None
+    assert by_id["A_IC50"]["labels"]["affinity"] == "IC50=12.5 nM"
+    assert by_id["A_IC50"]["primary_affinity"]["color_scale"] == "ic50_potency_nm"
+    assert by_id["A_IC50"]["warnings"] == []
+
+    assert by_id["A_EC50"]["ec50_nm"] == pytest.approx(8.0)
+    assert by_id["A_EC50"]["xc50_nm"] is None
+    assert by_id["A_EC50"]["labels"]["affinity"] == "EC50=8 nM"
+    assert by_id["A_EC50"]["primary_affinity"]["color_scale"] == "ec50_potency_nm"
+    assert by_id["A_EC50"]["warnings"] == []
+
+    # CSV with xc50_metric column also routes cleanly
+    csv_xc = "construct_id,xc50_nm,xc50_metric,overall_qc\nC_IC,25.0,IC50,PASS\n"
+    rec_csv = parse_wetlab_assay_data(csv_xc)["records"][0]
+    assert rec_csv["ic50_nm"] == pytest.approx(25.0)
+    assert rec_csv["xc50_nm"] is None
+    assert rec_csv["labels"]["affinity"] == "IC50=25.0 nM"
+
+
+def test_reviewer_4_map_wetlab_qc_counts_matches_merged_construct_status():
+    csv_cp = "\n".join(
+        [
+            "plate,well,construct_id,kd_nm,ec50_nm,overall_qc",
+            "Plate_SPR,A1,Nb_Var_01,0.85,,FAIL",
+            "Plate_Cell,A1,Nb_Var_01,,12.4,PASS",
+        ]
+    )
+    out = map_wetlab_to_sequences(parse_wetlab_assay_data(csv_cp), ["Nb_Var_01"])
+    assert out["by_sequence_id"]["Nb_Var_01"]["qc_status"] == "FAIL"
+    assert out["qc_counts"]["FAIL"] == 1
+    assert out["qc_counts"]["PASS"] == 0
+
+
+def test_reviewer_5_frontend_hover_marks_inferred_qc():
+    repo_root = Path(__file__).resolve().parent.parent
+    tsx_src = (repo_root / "web" / "src" / "components" / "MsaCanvasViewer.tsx").read_text(encoding="utf-8")
+    assert "inferred_from_metrics" in tsx_src
+    assert "(inferred)" in tsx_src
+
+
+def test_reviewer_6_femtomolar_unit_and_msa_x_entropy_identity_consistency():
+    # 1. fM explicit unit column and inline fM unit
+    csv_fm = "construct_id,kd_fm,overall_qc\nC_fM,500,PASS\n"
+    rec_fm = parse_wetlab_assay_data(csv_fm)["records"][0]
+    assert rec_fm["kd_nm"] == pytest.approx(0.0005, rel=1e-6)
+    assert rec_fm["labels"]["affinity"] == "Kd=0.0005 nM"
+
+    csv_inline_fm = "construct_id,kd,overall_qc\nC_fM_in,40 fM,PASS\n"
+    rec_in = parse_wetlab_assay_data(csv_inline_fm)["records"][0]
+    assert rec_in["kd_nm"] == pytest.approx(4e-5, rel=1e-6)
+
+    # 2. All-X column must NOT report contradictory shannon_entropy == 0.0, and X == X must NOT count as identity match
+    msa_x = ">s0\nAAAAXXXX\n>s1\nAAAAXXXX\n"
+    res_x = analyze_msa(msa_x)
+    assert res_x["shannon_entropy"][0] == pytest.approx(0.0)
+    assert res_x["shannon_entropy"][4] == pytest.approx(1.0)
+    assert res_x["sequences"][1]["identity_pct"] == pytest.approx(50.0)
+    assert res_x["mean_identity_to_master_pct"] == pytest.approx(50.0)

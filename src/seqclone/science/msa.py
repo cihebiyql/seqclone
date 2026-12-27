@@ -29,6 +29,9 @@ for _gi, _grp in enumerate(SIMILARITY_GROUPS):
 GAP_CHARS = {"-", "."}
 STANDARD_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")
 STANDARD_AA_CODES = frozenset(ord(aa) for aa in STANDARD_AA)
+_STD_AA_LUT = np.zeros(256, dtype=bool)
+for _aa_code in STANDARD_AA_CODES:
+    _STD_AA_LUT[_aa_code] = True
 _SS_ALLOWED = set("HETCGIBS-.")
 
 
@@ -306,16 +309,8 @@ def analyze_msa(
         code_lut = np.array(present_codes, dtype=np.int32)
         top_code_arr = code_lut[top_row_idx]
 
-        # Vectorized normalized Shannon entropy clamped to [0, 1]
-        denom_ng = np.maximum(1, non_gap_cnt_arr).astype(np.float64)
-        probs = sym_counts.astype(np.float64) / denom_ng[None, :]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            logp = np.where(probs > 0.0, np.log2(probs), 0.0)
-        ent_arr = np.minimum(1.0, -np.sum(probs * logp, axis=0) / math.log2(20.0))
-        ent_arr = np.where(non_gap_cnt_arr > 0, ent_arr, 0.0)
-
-        # Restrict ESPript strict/similar conservation & entropy proxy strictly to the 20 standard amino acids
-        # (unknown 'X', ambiguous 'B'/'Z', digits, '?' never score as conserved!)
+        # Restrict Shannon entropy, ESPript strict/similar conservation & entropy proxy strictly to the 20 standard AAs
+        # (unknown 'X', ambiguous 'B'/'Z', digits, '?' and all-gap columns report max uncertainty 1.0, never 0.0!)
         n_groups = len(SIMILARITY_GROUPS)
         grp_counts = np.zeros((n_groups, aln_len), dtype=np.int32)
         std_row_indices: list[int] = []
@@ -335,19 +330,18 @@ def analyze_msa(
             with np.errstate(divide="ignore", invalid="ignore"):
                 std_logp = np.where(std_probs > 0.0, np.log2(std_probs), 0.0)
             std_ent_arr = np.minimum(1.0, -np.sum(std_probs * std_logp, axis=0) / math.log2(20.0))
-            std_ent_arr = np.where(std_cnt_arr > 0, std_ent_arr, 0.0)
+            std_ent_arr = np.where(std_cnt_arr > 0, std_ent_arr, 1.0)
         else:
             std_top_count_arr = np.zeros(aln_len, dtype=np.int32)
             std_cnt_arr = np.zeros(aln_len, dtype=np.int32)
-            std_ent_arr = np.zeros(aln_len, dtype=np.float64)
+            std_ent_arr = np.ones(aln_len, dtype=np.float64)
     else:
         top_count_arr = np.zeros(aln_len, dtype=np.int32)
         top_code_arr = np.full(aln_len, gap_code, dtype=np.int32)
-        ent_arr = np.zeros(aln_len, dtype=np.float64)
         std_grp_max_arr = np.zeros(aln_len, dtype=np.float64)
         std_top_count_arr = np.zeros(aln_len, dtype=np.int32)
         std_cnt_arr = np.zeros(aln_len, dtype=np.int32)
-        std_ent_arr = np.zeros(aln_len, dtype=np.float64)
+        std_ent_arr = np.ones(aln_len, dtype=np.float64)
 
     top_freq_arr = top_count_arr.astype(np.float64) / float(n_seq)
     std_top_freq_arr = std_top_count_arr.astype(np.float64) / float(n_seq)
@@ -356,7 +350,7 @@ def analyze_msa(
 
     consensus_chars: list[str] = []
     conservation: list[float] = [round(float(v), 3) for v in np.where(non_gap_cnt_arr > 0, std_top_freq_arr, 0.0)]
-    shannon_entropy: list[float] = [round(float(v), 3) for v in ent_arr]
+    shannon_entropy: list[float] = [round(float(v), 3) for v in std_ent_arr]
     gap_fraction: list[float] = [round(float(v), 3) for v in gap_frac_arr]
     espript_class: list[str] = []
 
@@ -378,8 +372,10 @@ def analyze_msa(
 
     ref_row = mat[0]
     ref_valid = (ref_row != gap_code) & (ref_row != dot_code)
+    ref_std = _STD_AA_LUT[ref_row]
     ref_len = max(1, int(np.sum(ref_valid)))
-    matches = np.sum((mat == ref_row[None, :]) & ref_valid[None, :], axis=1)
+    # Exclude unknown/non-standard characters (e.g. X == X) from identity matches
+    matches = np.sum((mat == ref_row[None, :]) & ref_std[None, :], axis=1)
     identities = [round(100.0 * float(m) / float(ref_len), 1) for m in matches]
 
     auto_cdrs = cdr_ranges
