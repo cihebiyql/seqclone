@@ -3,7 +3,8 @@
 Supports direct ingestion of:
   - AssayLink `assaylink.figmol_wetlab_overlay.v1` JSON exports
   - AssayLink `assaylink_summary.csv` and standard 96/384-well wet-lab CSV/TSV/JSON tables
-    (`well`, `construct` / `construct_id`, `kd_nm`, `kd_nm_upper_bound`, `xc50_nm`, `tm_c`,
+    (`well`, `construct` / `construct_id`, explicit-unit affinity columns such as `kd_nm`,
+    `kd_um`, `kd_m`, `kd_pm`, `kd_nm_upper_bound`, `ki_nm`, `ic50_nm`, `ec50_nm`, `tm_c`,
     `monomer_pct`, `expression_mg_l`, `qc_status` / `overall_qc`, `qc_alarms`)
   - Optional `seqclone_plate_map_v1` / `seqclone_plate_map_v2` bridge for well -> construct joining
 """
@@ -21,15 +22,54 @@ _COL_ALIASES: dict[str, tuple[str, ...]] = {
     "well": ("well", "well_position", "well position", "well_id", "coord"),
     "plate": ("plate", "plate_name", "plate_id"),
     "construct_id": ("construct_id", "construct", "sample_id", "sample", "name", "id", "variant", "clone_id"),
-    "kd_nm": ("kd_nm", "kd (nm)", "kd", "spr_kd_nm", "bli_kd_nm"),
-    "kd_nm_upper_bound": ("kd_nm_upper_bound", "kd_upper_bound_nm"),
-    "xc50_nm": ("xc50_nm", "ic50_nm", "ec50_nm", "ic50", "ec50"),
     "tm_c": ("tm_c", "tm (°c)", "tm (c)", "tm", "tm1_c", "nanodsf_tm_c"),
     "monomer_pct": ("monomer_pct", "monomer (%)", "monomer%", "monomer", "sec_monomer_pct"),
     "expression_mg_l": ("expression_mg_l", "titer_mg_l", "yield_mg_l", "titer", "expression"),
-    "qc_status": ("overall_qc", "qc_status", "qc", "status"),
     "qc_alarms": ("qc_alarms", "alarms", "flags", "notes"),
 }
+
+_QC_COL_ALIASES: tuple[str, ...] = ("overall_qc", "qc_status", "qc", "status")
+
+_QC_PASS_SET = frozenset({"PASS", "PASSED", "OK", "GOOD", "GREEN", "ACCEPT", "ACCEPTED"})
+_QC_WARN_SET = frozenset({"WARN", "WARNING", "CAUTION", "AMBER", "YELLOW", "COMPLEX", "BORDERLINE", "MARGINAL"})
+_QC_FAIL_SET = frozenset({"FAIL", "FAILED", "REJECT", "REJECTED", "BAD", "RED"})
+_QC_UNMEASURED_SET = frozenset({"UNMEASURED", "NA", "N/A", "ND", "NONE", "NULL", "-"})
+
+_NA_TOKENS = frozenset({"", "na", "n/a", "nan", "none", "null", "-", "nd"})
+
+_UNIT_TO_NM: dict[str, tuple[str, float]] = {
+    "pm": ("pM", 1e-3),
+    "nm": ("nM", 1.0),
+    "um": ("uM", 1e3),
+    "mm": ("mM", 1e6),
+    "m": ("M", 1e9),
+}
+
+_METRIC_LABELS: dict[str, str] = {
+    "kd": "Kd",
+    "ki": "Ki",
+    "ic50": "IC50",
+    "ec50": "EC50",
+    "xc50": "XC50",
+}
+
+_METRIC_PRIORITY: tuple[str, ...] = ("kd", "ki", "ic50", "ec50", "xc50")
+
+# Recognizes explicit-unit affinity headers, bound-qualified headers, and bare unitless headers
+_AFFINITY_HEADER_RE = re.compile(
+    r"^(?:(?:spr|bli|elisa|htrf|mst|cell|assay)[_\s]+)?"
+    r"(kd|ki|ic50|ec50|xc50)"
+    r"(?:"
+    r"[_\s]*(?:[\(\[]\s*(pm|nm|um|mm|m)\s*[\)\]]|[_\s]+(pm|nm|um|mm|m))(?:_(upper|lower)_bound)?"
+    r"|_(upper|lower)_bound_(pm|nm|um|mm|m)"
+    r"|_(upper|lower)_bound"
+    r")?$"
+)
+
+_AFFINITY_VALUE_RE = re.compile(
+    r"^\s*(>=|<=|>|<|≥|≤)?\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(pm|nm|um|µm|μm|mm|m)?\s*$",
+    re.IGNORECASE,
+)
 
 _SAFE_KEY_RE = re.compile(r"[^a-z0-9]+")
 
@@ -38,13 +78,16 @@ def _norm_id_key(val: str) -> str:
     return _SAFE_KEY_RE.sub("_", str(val).strip().lower()).strip("_")
 
 
+def _sig_float(val: float) -> float:
+    """Round using 8 significant digits to strip binary-float dust without zeroing sub-nM / molar values."""
+    return float(f"{val:.8g}")
+
+
 def _parse_opt_float(val: Any) -> float | None:
-    if val is None:
-        return None
-    if isinstance(val, bool):
+    if val is None or isinstance(val, bool):
         return None
     s = str(val).strip()
-    if not s or s.lower() in ("na", "n/a", "nan", "none", "null", "-", "nd"):
+    if s.lower() in _NA_TOKENS:
         return None
     s = s.rstrip("%").strip()
     try:
@@ -54,37 +97,228 @@ def _parse_opt_float(val: Any) -> float | None:
     return round(f, 4) if math.isfinite(f) else None
 
 
-def _normalize_qc(raw: Any) -> str:
-    s = str(raw or "").strip().upper()
-    if s in ("PASS", "OK", "GOOD", "GREEN"):
-        return "PASS"
-    if s in ("WARN", "WARNING", "CAUTION", "AMBER", "COMPLEX"):
-        return "WARN"
-    if s in ("FAIL", "FAILED", "REJECT", "BAD", "RED"):
-        return "FAIL"
-    return "UNMEASURED"
+def _classify_affinity_column(header: str) -> tuple[str, str | None, str | None] | None:
+    """Classify an affinity column header into (metric, canonical_unit_or_None, bound_hint_or_None).
+
+    Returns None if the header is not an affinity/potency column.
+    """
+    norm = str(header).strip().lower().replace("µ", "u").replace("μ", "u")
+    m = _AFFINITY_HEADER_RE.match(norm)
+    if not m:
+        return None
+    metric = m.group(1)
+    unit_raw = m.group(2) or m.group(3) or m.group(6)
+    bound_raw = m.group(4) or m.group(5) or m.group(7)
+    unit = _UNIT_TO_NM[unit_raw][0] if unit_raw else None
+    bound_hint = f"{bound_raw}_bound" if bound_raw else None
+    return metric, unit, bound_hint
 
 
-def _affinity_color(kd_nm: float | None, kd_upper: float | None = None, xc50_nm: float | None = None) -> tuple[str, str]:
-    val = kd_nm if kd_nm is not None else (kd_upper if kd_upper is not None else xc50_nm)
-    if val is None or val <= 0:
-        return "#E2E4E9", "n/a"
-    prefix = "<" if (kd_nm is None and kd_upper is not None) else ""
-    if val >= 100.0:
-        label = f"{prefix}{val:.0f} nM"
-    elif val >= 10.0:
-        label = f"{prefix}{val:.1f} nM"
+def _parse_affinity_measurement(
+    raw: Any,
+    *,
+    metric: str,
+    col_unit: str | None,
+    bound_hint: str | None,
+    col_name: str,
+) -> dict[str, Any] | None:
+    """Parse an affinity/potency cell preserving censoring operator, explicit unit conversion & significant digits."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    s = str(raw).strip()
+    if s.lower() in _NA_TOKENS:
+        return None
+
+    m = _AFFINITY_VALUE_RE.match(s)
+    if not m:
+        raise ValueError(
+            f"Invalid affinity value {raw!r} in column '{col_name}'. "
+            "Expected a positive finite number with optional censoring prefix (>, >=, <, <=) and unit (pM, nM, uM, mM, M)."
+        )
+
+    op_raw, num_str, inline_unit_raw = m.group(1), m.group(2), m.group(3)
+    num_val = float(num_str)
+    if not math.isfinite(num_val) or num_val <= 0.0:
+        raise ValueError(f"Affinity value in column '{col_name}' must be finite and > 0, got {raw!r}.")
+
+    inline_unit_key = inline_unit_raw.lower().replace("µ", "u").replace("μ", "u") if inline_unit_raw else None
+    inline_unit = _UNIT_TO_NM[inline_unit_key][0] if inline_unit_key else None
+
+    if col_unit is None:
+        if inline_unit is None:
+            raise ValueError(
+                f"Unitless affinity column '{col_name}' contains ambiguous value {raw!r} without explicit units. "
+                f"Rename the column with explicit units (e.g. '{metric}_nm', '{metric}_um', '{metric}_m', '{metric}_pm') "
+                "or include inline units in each cell (e.g. '4.2 nM', '4.2E-9 M')."
+            )
+        eff_unit = inline_unit
     else:
-        label = f"{prefix}{val:.2g} nM"
-    if val <= 1.0:
-        return "#047857", label
-    if val <= 10.0:
-        return "#0B7A56", label
-    if val <= 50.0:
-        return "#0B6BCB", label
-    if val <= 200.0:
-        return "#D97706", label
-    return "#C21E43", label
+        if inline_unit is not None and inline_unit != col_unit:
+            raise ValueError(
+                f"Conflicting affinity units in column '{col_name}': header specifies '{col_unit}' "
+                f"but value {raw!r} specifies '{inline_unit}'."
+            )
+        eff_unit = col_unit
+
+    _, mult = _UNIT_TO_NM[eff_unit.lower()]
+    value_nm = _sig_float(num_val * mult)
+
+    op_norm = {"≥": ">=", "≤": "<="}.get(op_raw or "", op_raw or "")
+    if op_norm in (">", ">="):
+        if bound_hint == "upper_bound":
+            raise ValueError(
+                f"Conflicting censoring direction in column '{col_name}': upper-bound column cannot take '{op_norm}'."
+            )
+        censoring = "lower_bound"
+        operator = op_norm
+        censored = True
+    elif op_norm in ("<", "<="):
+        if bound_hint == "lower_bound":
+            raise ValueError(
+                f"Conflicting censoring direction in column '{col_name}': lower-bound column cannot take '{op_norm}'."
+            )
+        censoring = "upper_bound"
+        operator = op_norm
+        censored = True
+    elif bound_hint == "upper_bound":
+        censoring = "upper_bound"
+        operator = "<"
+        censored = True
+    elif bound_hint == "lower_bound":
+        censoring = "lower_bound"
+        operator = ">"
+        censored = True
+    else:
+        censoring = "none"
+        operator = "="
+        censored = False
+
+    # JSON-safe lexicographic sort key (ascending = stronger binder; right-censored '>' always sorts after finite estimates)
+    if censoring == "upper_bound":
+        sort_key = [0, value_nm, -1]
+    elif censoring == "none":
+        sort_key = [0, value_nm, 0]
+    else:
+        sort_key = [1, value_nm, 1]
+
+    return {
+        "metric": metric,
+        "metric_label": _METRIC_LABELS[metric],
+        "value_nm": value_nm,
+        "raw_value": s,
+        "source_unit": eff_unit,
+        "censored": censored,
+        "censoring": censoring,
+        "operator": operator,
+        "sort_key": sort_key,
+    }
+
+
+def _normalize_qc(raw: Any) -> tuple[str, str | None, str]:
+    """Normalize explicit QC status strictly.
+
+    Returns `(status, raw_str_or_None, source)`:
+      - Empty / None -> `("UNMEASURED", None, "unmeasured")`
+      - Recognized whitelist -> `("PASS"|"WARN"|"FAIL"|"UNMEASURED", raw_str, "explicit")`
+      - Any non-empty unrecognized string -> `("UNRECOGNIZED", raw_str, "unrecognized_explicit")`
+    """
+    if raw is None:
+        return "UNMEASURED", None, "unmeasured"
+    s_raw = str(raw).strip()
+    if not s_raw:
+        return "UNMEASURED", None, "unmeasured"
+    s = s_raw.upper()
+    if s in _QC_PASS_SET:
+        return "PASS", s_raw, "explicit"
+    if s in _QC_WARN_SET:
+        return "WARN", s_raw, "explicit"
+    if s in _QC_FAIL_SET:
+        return "FAIL", s_raw, "explicit"
+    if s in _QC_UNMEASURED_SET:
+        return "UNMEASURED", s_raw, "explicit"
+    return "UNRECOGNIZED", s_raw, "unrecognized_explicit"
+
+
+def _format_nm_value(val: float) -> str:
+    if val >= 100.0:
+        return f"{val:.0f}"
+    if val >= 10.0:
+        return f"{val:.1f}"
+    return f"{val:.3g}"
+
+
+def _format_affinity_label(meas: dict[str, Any]) -> str:
+    return f"{meas['metric_label']}{meas['operator']}{_format_nm_value(float(meas['value_nm']))} nM"
+
+
+def _affinity_style_and_color(meas: dict[str, Any] | None) -> tuple[str, str, str, str]:
+    """Return `(hex_color, label, color_scale, style)` with distinct scales per physical quantity and censored bounds."""
+    if meas is None:
+        return "#E2E4E9", "n/a", "none", "solid"
+
+    val = float(meas["value_nm"])
+    metric = str(meas["metric"])
+    censoring = str(meas["censoring"])
+    label = _format_affinity_label(meas)
+
+    if censoring == "lower_bound":
+        # Right-censored (> / >=): distinct muted palette + dashed outline so bounds never mimic point estimates
+        fail_cut = 200.0 if metric in ("kd", "ki") else 1000.0
+        col = "#7F1D1D" if val >= fail_cut else "#78716C"
+        return col, label, f"{metric}_censored_lower_bound", "censored_dashed"
+
+    if censoring == "upper_bound":
+        # Left-censored (< / <=): distinct muted pine/slate palette + dashed outline
+        tight_cut = 10.0 if metric in ("kd", "ki") else 100.0
+        col = "#115E59" if val <= tight_cut else "#475569"
+        return col, label, f"{metric}_censored_upper_bound", "censored_dashed"
+
+    # Point estimates: separate physical-quantity scales (binding Kd/Ki vs functional potency IC50/EC50)
+    if metric == "kd":
+        scale = "kd_binding_nm"
+        if val <= 1.0:
+            return "#047857", label, scale, "solid"
+        if val <= 10.0:
+            return "#0B7A56", label, scale, "solid"
+        if val <= 50.0:
+            return "#0B6BCB", label, scale, "solid"
+        if val <= 200.0:
+            return "#D97706", label, scale, "solid"
+        return "#C21E43", label, scale, "solid"
+
+    if metric == "ki":
+        scale = "ki_binding_nm"
+        if val <= 1.0:
+            return "#0F766E", label, scale, "solid"
+        if val <= 10.0:
+            return "#0D9488", label, scale, "solid"
+        if val <= 50.0:
+            return "#0284C7", label, scale, "solid"
+        if val <= 200.0:
+            return "#D97706", label, scale, "solid"
+        return "#BE123C", label, scale, "solid"
+
+    if metric == "ic50":
+        scale = "ic50_potency_nm"
+        if val <= 10.0:
+            return "#4F46E5", label, scale, "solid"
+        if val <= 100.0:
+            return "#7C3AED", label, scale, "solid"
+        if val <= 1000.0:
+            return "#B45309", label, scale, "solid"
+        return "#9F1239", label, scale, "solid"
+
+    if metric == "ec50":
+        scale = "ec50_potency_nm"
+        if val <= 10.0:
+            return "#0369A1", label, scale, "solid"
+        if val <= 100.0:
+            return "#2563EB", label, scale, "solid"
+        if val <= 1000.0:
+            return "#C2410C", label, scale, "solid"
+        return "#9F1239", label, scale, "solid"
+
+    return "#475569", label, "xc50_generic_nm", "solid"
 
 
 def _tm_color(tm_c: float | None) -> tuple[str, str]:
@@ -116,30 +350,72 @@ def _qc_color(qc_status: str) -> str:
         "PASS": "#0B7A56",
         "WARN": "#D97706",
         "FAIL": "#C21E43",
+        "UNRECOGNIZED": "#7C3AED",
     }.get(qc_status, "#94A3B8")
 
 
-def _enrich_record(rec: dict[str, Any]) -> dict[str, Any]:
-    kd = _parse_opt_float(rec.get("kd_nm"))
-    kd_ub = _parse_opt_float(rec.get("kd_nm_upper_bound"))
-    xc50 = _parse_opt_float(rec.get("xc50_nm"))
+def _infer_qc_from_metrics(
+    *,
+    tm: float | None,
+    mono: float | None,
+    affinity_metrics: dict[str, dict[str, Any]],
+) -> tuple[str, str, list[str]]:
+    """Conservative fallback QC inference ONLY when ALL explicit QC fields are empty."""
+    has_biophys = tm is not None or mono is not None
+    has_aff = bool(affinity_metrics)
+    if not has_biophys and not has_aff:
+        return "UNMEASURED", "unmeasured", []
+
+    inferred_alarms: list[str] = []
+    fail_reasons: list[str] = []
+    warn_reasons: list[str] = []
+
+    if mono is not None:
+        if mono < 80.0:
+            fail_reasons.append("INFERRED_QC:LOW_MONOMER")
+        elif mono < 90.0:
+            warn_reasons.append("INFERRED_QC:BORDERLINE_MONOMER")
+
+    if tm is not None:
+        if tm < 50.0:
+            fail_reasons.append("INFERRED_QC:LOW_TM")
+        elif tm < 58.0:
+            warn_reasons.append("INFERRED_QC:BORDERLINE_TM")
+
+    for metric, meas in affinity_metrics.items():
+        val = float(meas["value_nm"])
+        censoring = str(meas["censoring"])
+        fail_cut = 200.0 if metric in ("kd", "ki") else 1000.0
+        warn_cut = 50.0 if metric in ("kd", "ki") else 100.0
+        if censoring == "lower_bound":
+            # Right-censored (> / >=): unbounded weak/non-binder can NEVER infer PASS
+            if val >= fail_cut:
+                fail_reasons.append(f"INFERRED_QC:CENSORED_WEAK_{metric.upper()}")
+            else:
+                warn_reasons.append(f"INFERRED_QC:CENSORED_UNBOUNDED_{metric.upper()}")
+        elif val > fail_cut:
+            fail_reasons.append(f"INFERRED_QC:WEAK_{metric.upper()}")
+        elif val > warn_cut:
+            warn_reasons.append(f"INFERRED_QC:MODERATE_{metric.upper()}")
+
+    if fail_reasons:
+        inferred_alarms.extend(fail_reasons)
+        return "FAIL", "inferred_from_metrics", inferred_alarms
+    if warn_reasons:
+        inferred_alarms.extend(warn_reasons)
+        return "WARN", "inferred_from_metrics", inferred_alarms
+    return "PASS", "inferred_from_metrics", []
+
+
+def _enrich_record(
+    rec: dict[str, Any],
+    *,
+    qc_candidates: list[tuple[str, Any]],
+    affinity_measurements: list[tuple[str, dict[str, Any]]],
+) -> dict[str, Any]:
     tm = _parse_opt_float(rec.get("tm_c"))
     mono = _parse_opt_float(rec.get("monomer_pct"))
     expr = _parse_opt_float(rec.get("expression_mg_l"))
-    qc = _normalize_qc(rec.get("qc_status"))
-
-    # Infer PASS/WARN/FAIL cleanly when caller supplied metrics without explicit qc_status
-    if qc == "UNMEASURED" and any(v is not None for v in (kd, kd_ub, xc50, tm, mono)):
-        if (mono is not None and mono < 80.0) or (tm is not None and tm < 50.0):
-            qc = "FAIL"
-        elif (mono is not None and mono < 90.0) or (tm is not None and tm < 58.0):
-            qc = "WARN"
-        else:
-            qc = "PASS"
-
-    aff_col, aff_lbl = _affinity_color(kd, kd_ub, xc50)
-    tm_col, tm_lbl = _tm_color(tm)
-    mono_col, mono_lbl = _monomer_color(mono)
 
     raw_alarms = rec.get("qc_alarms")
     if isinstance(raw_alarms, list):
@@ -149,30 +425,182 @@ def _enrich_record(rec: dict[str, Any]) -> dict[str, Any]:
     else:
         alarms = []
 
+    warnings: list[str] = []
+
+    # Organize per-metric measurements (exact point estimate vs upper_bound vs lower_bound)
+    per_metric_entries: dict[str, list[dict[str, Any]]] = {}
+    for col_name, meas in affinity_measurements:
+        m_key = str(meas["metric"])
+        existing = per_metric_entries.setdefault(m_key, [])
+        for prev in existing:
+            if prev["censoring"] == meas["censoring"]:
+                raise ValueError(
+                    f"Duplicate {m_key.upper()} measurement on construct '{rec.get('construct_id') or rec.get('well')}' "
+                    f"from column '{col_name}'."
+                )
+        existing.append(meas)
+
+    # Canonical scalar fields per metric (split identities: kd/ki/ic50/ec50/xc50)
+    metric_scalars: dict[str, float | None] = {}
+    affinity_metrics: dict[str, dict[str, Any]] = {}
+    for m_key in _METRIC_PRIORITY:
+        entries = per_metric_entries.get(m_key, [])
+        pt = next((e for e in entries if e["censoring"] == "none"), None)
+        ub = next((e for e in entries if e["censoring"] == "upper_bound"), None)
+        lb = next((e for e in entries if e["censoring"] == "lower_bound"), None)
+
+        metric_scalars[f"{m_key}_nm"] = pt["value_nm"] if pt else None
+        metric_scalars[f"{m_key}_nm_upper_bound"] = ub["value_nm"] if ub else None
+        metric_scalars[f"{m_key}_nm_lower_bound"] = lb["value_nm"] if lb else None
+
+        chosen = pt or ub or lb
+        if chosen is not None:
+            col_c, lbl_c, scale_c, style_c = _affinity_style_and_color(chosen)
+            affinity_metrics[m_key] = {
+                **chosen,
+                "label": lbl_c,
+                "color": col_c,
+                "color_scale": scale_c,
+                "style": style_c,
+            }
+            if m_key == "xc50":
+                warnings.append(
+                    "Generic 'xc50' column supplied without distinguishing IC50 vs EC50; prefer explicit 'ic50_nm' or 'ec50_nm'."
+                )
+
+    primary_affinity: dict[str, Any] | None = None
+    for m_key in _METRIC_PRIORITY:
+        if m_key in affinity_metrics:
+            primary_affinity = affinity_metrics[m_key]
+            break
+
+    # Resolve QC strictly across ALL supplied QC columns before considering fallback inference
+    non_empty_qcs: list[tuple[str, str, str, str]] = []
+    for col_name, raw_val in qc_candidates:
+        st, raw_str, src = _normalize_qc(raw_val)
+        if raw_str is not None:
+            non_empty_qcs.append((col_name, st, raw_str, src))
+
+    if non_empty_qcs:
+        _, qc, qc_raw, qc_source = non_empty_qcs[0]
+        if len(non_empty_qcs) > 1:
+            distinct_sts = {item[1] for item in non_empty_qcs}
+            if len(distinct_sts) > 1:
+                warnings.append(
+                    f"Conflicting QC columns supplied ({', '.join(f'{c}={r}' for c, _, r, _ in non_empty_qcs)}); "
+                    f"retained highest-priority value '{qc_raw}'."
+                )
+                alarms.append("QC:CONFLICTING_COLUMNS")
+        if qc == "UNRECOGNIZED":
+            warnings.append(
+                f"Unrecognized QC status '{qc_raw}' preserved as UNRECOGNIZED (not promoted to PASS)."
+            )
+            alarms.append(f"QC:UNRECOGNIZED_STATUS({qc_raw})")
+    else:
+        qc_raw = None
+        qc, qc_source, inf_alarms = _infer_qc_from_metrics(
+            tm=tm,
+            mono=mono,
+            affinity_metrics=affinity_metrics,
+        )
+        alarms.extend(inf_alarms)
+
+    aff_col, aff_lbl, _, aff_style = _affinity_style_and_color(primary_affinity)
+    tm_col, tm_lbl = _tm_color(tm)
+    mono_col, mono_lbl = _monomer_color(mono)
+
+    colors: dict[str, str] = {
+        "qc": _qc_color(qc),
+        "affinity": aff_col,
+        "tm": tm_col,
+        "monomer": mono_col,
+    }
+    labels: dict[str, str] = {
+        "affinity": aff_lbl,
+        "tm": tm_lbl,
+        "monomer": mono_lbl,
+    }
+    for m_key, m_info in affinity_metrics.items():
+        colors[m_key] = str(m_info["color"])
+        labels[m_key] = str(m_info["label"])
+
     return {
         "well": str(rec.get("well") or "").strip().upper() or None,
         "plate": str(rec.get("plate") or "").strip() or None,
         "construct_id": str(rec.get("construct_id") or "").strip(),
-        "kd_nm": kd,
-        "kd_nm_upper_bound": kd_ub,
-        "xc50_nm": xc50,
+        "kd_nm": metric_scalars["kd_nm"],
+        "kd_nm_upper_bound": metric_scalars["kd_nm_upper_bound"],
+        "kd_nm_lower_bound": metric_scalars["kd_nm_lower_bound"],
+        "ki_nm": metric_scalars["ki_nm"],
+        "ki_nm_upper_bound": metric_scalars["ki_nm_upper_bound"],
+        "ki_nm_lower_bound": metric_scalars["ki_nm_lower_bound"],
+        "ic50_nm": metric_scalars["ic50_nm"],
+        "ic50_nm_upper_bound": metric_scalars["ic50_nm_upper_bound"],
+        "ic50_nm_lower_bound": metric_scalars["ic50_nm_lower_bound"],
+        "ec50_nm": metric_scalars["ec50_nm"],
+        "ec50_nm_upper_bound": metric_scalars["ec50_nm_upper_bound"],
+        "ec50_nm_lower_bound": metric_scalars["ec50_nm_lower_bound"],
+        "xc50_nm": metric_scalars["xc50_nm"],
+        "xc50_nm_upper_bound": metric_scalars["xc50_nm_upper_bound"],
+        "xc50_nm_lower_bound": metric_scalars["xc50_nm_lower_bound"],
+        "affinity_metrics": affinity_metrics,
+        "primary_affinity": primary_affinity,
         "tm_c": tm,
         "monomer_pct": mono,
         "expression_mg_l": expr,
         "qc_status": qc,
+        "qc_status_raw": qc_raw,
+        "qc_status_source": qc_source,
         "qc_alarms": alarms,
-        "colors": {
-            "qc": _qc_color(qc),
-            "affinity": aff_col,
-            "tm": tm_col,
-            "monomer": mono_col,
-        },
-        "labels": {
-            "affinity": aff_lbl,
-            "tm": tm_lbl,
-            "monomer": mono_lbl,
+        "warnings": warnings,
+        "colors": colors,
+        "labels": labels,
+        "styles": {
+            "affinity": aff_style,
         },
     }
+
+
+def _extract_row_inputs(row: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, Any]], list[tuple[str, dict[str, Any]]]]:
+    """Map a raw CSV/TSV/JSON row into canonical non-affinity fields, ordered QC candidates, and parsed affinity values."""
+    low_items: list[tuple[str, str, Any]] = [(str(k), str(k).strip().lower(), v) for k, v in row.items() if k is not None]
+    low_map: dict[str, Any] = {}
+    for _, kl, v in low_items:
+        if kl not in low_map or (low_map[kl] is None or str(low_map[kl]).strip() == ""):
+            low_map[kl] = v
+
+    mapped: dict[str, Any] = {}
+    for canonical, aliases in _COL_ALIASES.items():
+        for al in aliases:
+            if al in low_map and low_map[al] is not None and str(low_map[al]).strip() != "":
+                mapped[canonical] = low_map[al]
+                break
+
+    # Collect all QC columns in canonical priority order
+    qc_candidates: list[tuple[str, Any]] = []
+    for al in _QC_COL_ALIASES:
+        for orig_k, kl, v in low_items:
+            if kl == al:
+                qc_candidates.append((orig_k, v))
+
+    # Classify and parse all affinity columns
+    affinity_measurements: list[tuple[str, dict[str, Any]]] = []
+    for orig_k, _, v in low_items:
+        classified = _classify_affinity_column(orig_k)
+        if classified is None:
+            continue
+        metric, col_unit, bound_hint = classified
+        meas = _parse_affinity_measurement(
+            v,
+            metric=metric,
+            col_unit=col_unit,
+            bound_hint=bound_hint,
+            col_name=orig_k,
+        )
+        if meas is not None:
+            affinity_measurements.append((orig_k, meas))
+
+    return mapped, qc_candidates, affinity_measurements
 
 
 def parse_wetlab_assay_data(text: str) -> dict[str, Any]:
@@ -203,15 +631,15 @@ def parse_wetlab_assay_data(text: str) -> dict[str, Any]:
         for item in rows:
             if not isinstance(item, dict):
                 continue
-            mapped: dict[str, Any] = {}
-            low_map = {str(k).strip().lower(): v for k, v in item.items()}
-            for canonical, aliases in _COL_ALIASES.items():
-                for al in aliases:
-                    if al in low_map and low_map[al] is not None:
-                        mapped[canonical] = low_map[al]
-                        break
+            mapped, qc_cands, aff_meas = _extract_row_inputs(item)
             if mapped.get("construct_id") or mapped.get("well"):
-                records.append(_enrich_record(mapped))
+                records.append(
+                    _enrich_record(
+                        mapped,
+                        qc_candidates=qc_cands,
+                        affinity_measurements=aff_meas,
+                    )
+                )
     else:
         # Auto-detect CSV vs TSV
         first_line = raw.splitlines()[0]
@@ -220,32 +648,42 @@ def parse_wetlab_assay_data(text: str) -> dict[str, Any]:
         reader = csv.DictReader(io.StringIO(raw), delimiter=delim)
         if not reader.fieldnames:
             raise ValueError("Wet-lab CSV/TSV must include a header row.")
-        header_lookup: dict[str, str] = {}
-        for fld in reader.fieldnames:
-            fl = fld.strip().lower()
-            for canonical, aliases in _COL_ALIASES.items():
-                if fl in aliases and canonical not in header_lookup:
-                    header_lookup[canonical] = fld
-        if "construct_id" not in header_lookup and "well" not in header_lookup:
+        has_id_or_well = any(
+            fld.strip().lower() in _COL_ALIASES["construct_id"] or fld.strip().lower() in _COL_ALIASES["well"]
+            for fld in reader.fieldnames
+            if fld is not None
+        )
+        if not has_id_or_well:
             raise ValueError(
                 "Wet-lab CSV/TSV must contain at least a construct identifier (`construct_id`/`construct`) or `well` column."
             )
         for row in reader:
-            mapped = {canonical: row.get(orig_col) for canonical, orig_col in header_lookup.items()}
+            mapped, qc_cands, aff_meas = _extract_row_inputs(row)
             if (mapped.get("construct_id") or "").strip() or (mapped.get("well") or "").strip():
-                records.append(_enrich_record(mapped))
+                records.append(
+                    _enrich_record(
+                        mapped,
+                        qc_candidates=qc_cands,
+                        affinity_measurements=aff_meas,
+                    )
+                )
 
     if not records:
         raise ValueError("No valid wet-lab assay rows parsed from input.")
 
-    qc_counts = {"PASS": 0, "WARN": 0, "FAIL": 0, "UNMEASURED": 0}
+    qc_counts = {"PASS": 0, "WARN": 0, "FAIL": 0, "UNMEASURED": 0, "UNRECOGNIZED": 0}
+    all_warnings: list[str] = []
     for r in records:
         qc_counts[r["qc_status"]] = qc_counts.get(r["qc_status"], 0) + 1
+        for w in r.get("warnings") or []:
+            tag = r.get("construct_id") or r.get("well") or "row"
+            all_warnings.append(f"{tag}: {w}")
 
     return {
         "source_format": source_format,
         "record_count": len(records),
         "qc_counts": qc_counts,
+        "warnings": all_warnings,
         "records": records,
     }
 
@@ -349,6 +787,7 @@ def map_wetlab_to_sequences(
         "matched_count": len(matched),
         "ambiguous_wells": ambiguous_wells,
         "qc_counts": assay_parsed.get("qc_counts", {}),
+        "warnings": assay_parsed.get("warnings", []),
         "by_sequence_id": matched,
         "records": records,
     }

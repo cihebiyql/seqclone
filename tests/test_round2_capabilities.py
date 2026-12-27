@@ -225,11 +225,12 @@ def test_wetlab_overlay_csv_assaylink_json_and_phylo_heatmap():
     assert mapped["by_sequence_id"]["Nb_Var_01"]["qc_status"] == "PASS"
     assert mapped["by_sequence_id"]["Nb_Var_05"]["qc_status"] == "FAIL"
 
-    # 2. Phylogram SVG inherits wet-lab heatmap columns (QC, KD, Tm, Monomer)
+    # 2. Phylogram SVG inherits wet-lab heatmap columns (QC, Affinity, Tm, Monomer)
     tree = eng.build_tree(msa_txt, method="nj")
     assert tree["wetlab_matched_taxa"] == 6
     ET.fromstring(tree["svg"])
-    assert "KD / XC50" in tree["svg"]
+    assert "Affinity" in tree["svg"]
+    assert "Kd=0.85 nM" in tree["svg"]
     assert "72.4 °C" in tree["svg"]
 
     # 3. AssayLink `assaylink.figmol_wetlab_overlay.v1` JSON + well-only plate-map join
@@ -253,7 +254,7 @@ def test_wetlab_overlay_csv_assaylink_json_and_phylo_heatmap():
     seq_ids = [s["id"] for s in msa_res["sequences"]]
     joined = map_wetlab_to_sequences(parsed_json, sequence_ids=seq_ids, plate_map=plate_map)
     assert joined["matched_count"] == 2
-    assert joined["by_sequence_id"]["Nb_Ref_VHH_WT"]["labels"]["affinity"] == "<0.25 nM"
+    assert joined["by_sequence_id"]["Nb_Ref_VHH_WT"]["labels"]["affinity"] == "Kd<0.25 nM"
 
     # 4. HTTP `/api/msa/wetlab-overlay` + `/api/phylo/tree` with wetlab_text
     app = create_app(session_token="wl-tok")

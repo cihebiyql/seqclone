@@ -364,9 +364,16 @@ def build_figmol_annotation_bundle(
             "plate": wetlab_record.get("plate"),
             "kd_nm": wetlab_record.get("kd_nm"),
             "kd_nm_upper_bound": wetlab_record.get("kd_nm_upper_bound"),
+            "kd_nm_lower_bound": wetlab_record.get("kd_nm_lower_bound"),
+            "ki_nm": wetlab_record.get("ki_nm"),
+            "ic50_nm": wetlab_record.get("ic50_nm"),
+            "ec50_nm": wetlab_record.get("ec50_nm"),
+            "primary_affinity": wetlab_record.get("primary_affinity"),
             "tm_c": wetlab_record.get("tm_c"),
             "monomer_pct": wetlab_record.get("monomer_pct"),
             "qc_status": wetlab_record.get("qc_status"),
+            "qc_status_raw": wetlab_record.get("qc_status_raw"),
+            "qc_status_source": wetlab_record.get("qc_status_source"),
         }
 
     return {

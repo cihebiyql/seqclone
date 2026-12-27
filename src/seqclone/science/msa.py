@@ -27,6 +27,8 @@ for _gi, _grp in enumerate(SIMILARITY_GROUPS):
         AA_TO_GROUP[_aa] = _gi
 
 GAP_CHARS = {"-", "."}
+STANDARD_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")
+STANDARD_AA_CODES = frozenset(ord(aa) for aa in STANDARD_AA)
 _SS_ALLOWED = set("HETCGIBS-.")
 
 
@@ -147,6 +149,14 @@ def parse_msa_text(text: str, fmt: str = "auto") -> dict[str, Any]:
     if not records:
         raise ValueError("No sequences parsed from MSA input.")
 
+    for sid, seq in records:
+        if not seq.isascii():
+            bad_chars = sorted({ch for ch in seq if ord(ch) >= 128})
+            raise ValueError(
+                f"MSA sequence '{sid}' contains unsupported non-ASCII character(s) {bad_chars}. "
+                "Only standard ASCII sequence characters and gap symbols ('-', '.') are allowed."
+            )
+
     lengths = [len(seq) for _, seq in records]
     max_len = max(lengths)
     if max_len == 0:
@@ -186,6 +196,58 @@ def _validate_numeric_track(
     return out
 
 
+def _align_secondary_structure(
+    secondary_structure: str | None,
+    master_seq_pos: list[int | None],
+    aln_len: int,
+) -> tuple[str, str]:
+    """Validate and map secondary structure onto alignment columns without silent padding or truncation.
+
+    Accepts either:
+      1. Ungapped master-sequence length (mapped via `master_seq_pos`, inserting '-' at master gaps), or
+      2. Full alignment length with gap placeholders ('-'/'.') at every master-sequence gap column.
+    """
+    ss_raw = _clean_seq_chunk(secondary_structure or "").upper()
+    if not ss_raw:
+        return "", "none"
+
+    bad_ss = sorted({c for c in ss_raw if c not in _SS_ALLOWED})
+    if bad_ss:
+        raise ValueError(
+            f"Secondary structure track contains invalid symbol(s) {bad_ss}. Allowed: H, E, T, C, G, I, B, S, -."
+        )
+
+    # Normalize DSSP 8-state letter codes to 4-state ESPript while preserving '-' / '.' gap markers
+    ss_dssp = ss_raw.translate(str.maketrans("GIBS", "HHEC"))
+    master_ungapped_len = sum(1 for p in master_seq_pos if p is not None)
+
+    if len(ss_dssp) == master_ungapped_len:
+        ss_res = ss_dssp.replace("-", "C").replace(".", "C")
+        aligned = ["-" if mp is None else ss_res[mp - 1] for mp in master_seq_pos]
+        return "".join(aligned), "user_supplied"
+
+    if len(ss_dssp) == aln_len:
+        non_gap_on_master_gap = [
+            ci + 1 for ci, mp in enumerate(master_seq_pos) if mp is None and ss_dssp[ci] not in GAP_CHARS
+        ]
+        if non_gap_on_master_gap:
+            raise ValueError(
+                f"Alignment-length secondary structure track ({aln_len} cols) assigns non-gap structure symbol(s) "
+                f"at master-sequence gap column(s) {non_gap_on_master_gap[:5]}. "
+                f"Use '-' at master gap columns or provide an ungapped master-length track ({master_ungapped_len} aa)."
+            )
+        aligned = [
+            "-" if mp is None else ("C" if ss_dssp[ci] in GAP_CHARS else ss_dssp[ci])
+            for ci, mp in enumerate(master_seq_pos)
+        ]
+        return "".join(aligned), "user_supplied"
+
+    raise ValueError(
+        f"Secondary structure track length ({len(ss_dssp)}) does not match ungapped master sequence length "
+        f"({master_ungapped_len}) or alignment length ({aln_len})."
+    )
+
+
 def analyze_msa(
     text: str,
     fmt: str = "auto",
@@ -208,24 +270,23 @@ def analyze_msa(
     n_seq = len(records)
     aln_len = parsed["alignment_length"]
 
-    # Validate optional tracks before heavy computation
-    ss_norm = _clean_seq_chunk(secondary_structure or "").upper()
-    if ss_norm:
-        bad_ss = sorted({c for c in ss_norm if c not in _SS_ALLOWED})
-        if bad_ss:
-            raise ValueError(f"Secondary structure track contains invalid symbol(s) {bad_ss}. Allowed: H, E, T, C, G, I, B, S, -.")
-        # Normalize DSSP 8-state codes to 4-state ESPript (G/I->H, B->E, S/-/.->C)
-        ss_norm = ss_norm.translate(str.maketrans("GIBS-.", "HHECCC"))
-        if len(ss_norm) < aln_len:
-            ss_norm = ss_norm.ljust(aln_len, "C")
-        elif len(ss_norm) > aln_len:
-            ss_norm = ss_norm[:aln_len]
+    master_seq_pos: list[int | None] = []
+    pos_cursor = 0
+    for ch in records[0]["sequence"]:
+        if ch in GAP_CHARS:
+            master_seq_pos.append(None)
+        else:
+            pos_cursor += 1
+            master_seq_pos.append(pos_cursor)
+
+    # Validate optional tracks strictly before heavy computation
+    ss_norm, ss_prov = _align_secondary_structure(secondary_structure, master_seq_pos, aln_len)
 
     valid_plddt = _validate_numeric_track("plddt_track", plddt_track, aln_len, 0.0, 100.0)
     valid_esmc = _validate_numeric_track("esmc_entropy_track", esmc_entropy_track, aln_len, 0.0, 1.0)
     valid_mpnn = _validate_numeric_track("mpnn_recovery_track", mpnn_recovery_track, aln_len, 0.0, 1.0)
 
-    mat = np.frombuffer("".join(r["sequence"] for r in records).encode("ascii", errors="replace"), dtype=np.uint8).reshape(
+    mat = np.frombuffer("".join(r["sequence"] for r in records).encode("ascii"), dtype=np.uint8).reshape(
         n_seq, aln_len
     )
 
@@ -253,29 +314,35 @@ def analyze_msa(
         ent_arr = np.minimum(1.0, -np.sum(probs * logp, axis=0) / math.log2(20.0))
         ent_arr = np.where(non_gap_cnt_arr > 0, ent_arr, 0.0)
 
-        # Vectorized Risler physicochemical similarity group maxima
+        # Restrict ESPript strict/similar conservation strictly to the 20 standard amino acids
+        # (unknown 'X', ambiguous 'B'/'Z', digits, '?' never score as conserved!)
         n_groups = len(SIMILARITY_GROUPS)
         grp_counts = np.zeros((n_groups, aln_len), dtype=np.int32)
-        has_any_grp = np.zeros(aln_len, dtype=bool)
+        std_row_indices: list[int] = []
         for row_i, code in enumerate(present_codes):
-            gid = AA_TO_GROUP.get(chr(code))
-            if gid is not None:
-                grp_counts[gid] += sym_counts[row_i]
-                has_any_grp |= sym_counts[row_i] > 0
-        grp_max_arr = np.max(grp_counts, axis=0).astype(np.float64) / float(n_seq)
+            if code in STANDARD_AA_CODES:
+                std_row_indices.append(row_i)
+                gid = AA_TO_GROUP.get(chr(code))
+                if gid is not None:
+                    grp_counts[gid] += sym_counts[row_i]
+        std_grp_max_arr = np.max(grp_counts, axis=0).astype(np.float64) / float(n_seq)
+        if std_row_indices:
+            std_top_count_arr = np.max(sym_counts[std_row_indices, :], axis=0)
+        else:
+            std_top_count_arr = np.zeros(aln_len, dtype=np.int32)
     else:
         top_count_arr = np.zeros(aln_len, dtype=np.int32)
         top_code_arr = np.full(aln_len, gap_code, dtype=np.int32)
         ent_arr = np.zeros(aln_len, dtype=np.float64)
-        grp_max_arr = np.zeros(aln_len, dtype=np.float64)
-        has_any_grp = np.zeros(aln_len, dtype=bool)
+        std_grp_max_arr = np.zeros(aln_len, dtype=np.float64)
+        std_top_count_arr = np.zeros(aln_len, dtype=np.int32)
 
     top_freq_arr = top_count_arr.astype(np.float64) / float(n_seq)
-    top_nongap_freq_arr = top_count_arr.astype(np.float64) / np.maximum(1, non_gap_cnt_arr).astype(np.float64)
-    grp_sim_arr = np.where(has_any_grp, grp_max_arr, top_freq_arr)
+    std_top_freq_arr = std_top_count_arr.astype(np.float64) / float(n_seq)
+    std_top_nongap_freq_arr = std_top_count_arr.astype(np.float64) / np.maximum(1, non_gap_cnt_arr).astype(np.float64)
 
     consensus_chars: list[str] = []
-    conservation: list[float] = [round(float(v), 3) for v in np.where(non_gap_cnt_arr > 0, top_freq_arr, 0.0)]
+    conservation: list[float] = [round(float(v), 3) for v in np.where(non_gap_cnt_arr > 0, std_top_freq_arr, 0.0)]
     shannon_entropy: list[float] = [round(float(v), 3) for v in ent_arr]
     gap_fraction: list[float] = [round(float(v), 3) for v in gap_frac_arr]
     espript_class: list[str] = []
@@ -289,10 +356,10 @@ def analyze_msa(
         tf = float(top_freq_arr[col_i])
         gf = float(gap_frac_arr[col_i])
         consensus_chars.append(tc if tf >= 0.35 else tc.lower())
-        if int(top_count_arr[col_i]) == n_seq and int(gap_cnt_arr[col_i]) == 0:
+        if int(std_top_count_arr[col_i]) == n_seq and int(gap_cnt_arr[col_i]) == 0:
             espript_class.append("strict")
-        elif (float(grp_sim_arr[col_i]) >= similarity_threshold and gf <= 0.25) or (
-            float(top_nongap_freq_arr[col_i]) >= 0.85 and gf <= 0.15
+        elif (float(std_grp_max_arr[col_i]) >= similarity_threshold and gf <= 0.25) or (
+            float(std_top_nongap_freq_arr[col_i]) >= 0.85 and gf <= 0.15
         ):
             espript_class.append("similar")
         else:
@@ -303,15 +370,6 @@ def analyze_msa(
     ref_len = max(1, int(np.sum(ref_valid)))
     matches = np.sum((mat == ref_row[None, :]) & ref_valid[None, :], axis=1)
     identities = [round(100.0 * float(m) / float(ref_len), 1) for m in matches]
-
-    master_seq_pos: list[int | None] = []
-    pos_cursor = 0
-    for ch in records[0]["sequence"]:
-        if ch in GAP_CHARS:
-            master_seq_pos.append(None)
-        else:
-            pos_cursor += 1
-            master_seq_pos.append(pos_cursor)
 
     auto_cdrs = cdr_ranges
     if auto_cdrs is None:
@@ -336,6 +394,7 @@ def analyze_msa(
         "padded_rows": parsed["padded_rows"],
         "num_sequences": n_seq,
         "alignment_length": aln_len,
+        "similarity_threshold": round(float(similarity_threshold), 4),
         "mean_identity_to_master_pct": mean_id,
         "strict_conserved_columns": strict_cnt,
         "similar_columns": similar_cnt,
@@ -346,7 +405,7 @@ def analyze_msa(
         "espript_class": espript_class,
         "master_seq_positions": master_seq_pos,
         "tracks_provenance": {
-            "secondary_structure": "user_supplied" if ss_norm else "none",
+            "secondary_structure": ss_prov,
             "plddt": "user_supplied" if valid_plddt else "none",
             "esmc_conservation": esmc_provenance,
             "mpnn_recovery": "user_supplied" if valid_mpnn else "none",

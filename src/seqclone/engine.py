@@ -219,6 +219,7 @@ class SeqCloneEngine:
         plddt_track: list[float] | None = None,
         esmc_entropy_track: list[float] | None = None,
         mpnn_recovery_track: list[float] | None = None,
+        similarity_threshold: float = 0.70,
         max_preview_sequences: int = 500,
     ) -> dict[str, Any]:
         fp = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
@@ -235,6 +236,7 @@ class SeqCloneEngine:
             plddt_track=plddt_track,
             esmc_entropy_track=esmc_entropy_track,
             mpnn_recovery_track=mpnn_recovery_track,
+            similarity_threshold=similarity_threshold,
             max_preview_sequences=max_preview_sequences,
         )
         self.last_msa = res

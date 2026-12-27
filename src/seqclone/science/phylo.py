@@ -48,7 +48,7 @@ class PhyloNode:
 def _records_to_matrix(records: list[dict[str, str]]) -> np.ndarray:
     n = len(records)
     aln_len = len(records[0]["sequence"])
-    return np.frombuffer("".join(r["sequence"] for r in records).encode("ascii", errors="replace"), dtype=np.uint8).reshape(
+    return np.frombuffer("".join(r["sequence"] for r in records).encode("ascii"), dtype=np.uint8).reshape(
         n, aln_len
     )
 
@@ -317,7 +317,7 @@ def render_phylo_svg(
     has_wetlab = bool(wetlab_by_taxon)
     row_h = 22.0
     pad_l = 24.0
-    pad_r = 190.0 + (222.0 if has_wetlab else 0.0)
+    pad_r = 190.0 + (244.0 if has_wetlab else 0.0)
     pad_t = 44.0 if has_wetlab else 34.0
     pad_b = 54.0 if has_wetlab else 36.0
     plot_w = 390.0 if has_wetlab else 420.0
@@ -356,10 +356,10 @@ def render_phylo_svg(
         parts.extend(
             [
                 f'<text x="{bx + 18:.1f}" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="700" fill="#767A86">QC</text>',
-                f'<text x="{bx + 70:.1f}" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="700" fill="#767A86">KD / XC50</text>',
-                f'<text x="{bx + 126:.1f}" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="700" fill="#767A86">Tm</text>',
-                f'<text x="{bx + 178:.1f}" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="700" fill="#767A86">Monomer</text>',
-                f'<line x1="{bx:.1f}" y1="39" x2="{bx + 200:.1f}" y2="39" stroke="#E2E4E9" stroke-width="0.8"/>',
+                f'<text x="{bx + 80:.1f}" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="700" fill="#767A86">Affinity</text>',
+                f'<text x="{bx + 147:.1f}" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="700" fill="#767A86">Tm</text>',
+                f'<text x="{bx + 198:.1f}" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="700" fill="#767A86">Monomer</text>',
+                f'<line x1="{bx:.1f}" y1="39" x2="{bx + 220:.1f}" y2="39" stroke="#E2E4E9" stroke-width="0.8"/>',
             ]
         )
     parts.append("</g>")
@@ -384,15 +384,18 @@ def render_phylo_svg(
                 aff_l = w_rec["labels"]["affinity"]
                 tm_l = w_rec["labels"]["tm"]
                 mo_l = w_rec["labels"]["monomer"]
+                aff_style = (w_rec.get("styles") or {}).get("affinity", "solid")
+                aff_dash = ' stroke-dasharray="2.5,1.5"' if aff_style == "censored_dashed" else ""
+                qc_txt = {"UNRECOGNIZED": "UNK", "UNMEASURED": "N/A"}.get(w_rec["qc_status"], w_rec["qc_status"][:4])
                 bx = wetlab_col_x
                 parts.append(f'<rect x="{bx:.1f}" y="{y - 6.5:.1f}" width="36" height="13" rx="3" fill="{qc_c}" fill-opacity="0.16" stroke="{qc_c}" stroke-width="0.7"/>')
-                parts.append(f'<text x="{bx + 18:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="{qc_c}">{escape(w_rec["qc_status"][:4])}</text>')
-                parts.append(f'<rect x="{bx + 42:.1f}" y="{y - 6.5:.1f}" width="56" height="13" rx="3" fill="{aff_c}" fill-opacity="0.16" stroke="{aff_c}" stroke-width="0.7"/>')
-                parts.append(f'<text x="{bx + 70:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="{aff_c}">{escape(aff_l)}</text>')
-                parts.append(f'<rect x="{bx + 104:.1f}" y="{y - 6.5:.1f}" width="46" height="13" rx="3" fill="{tm_c}" fill-opacity="0.16" stroke="{tm_c}" stroke-width="0.7"/>')
-                parts.append(f'<text x="{bx + 127:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="{tm_c}">{escape(tm_l)}</text>')
-                parts.append(f'<rect x="{bx + 156:.1f}" y="{y - 6.5:.1f}" width="44" height="13" rx="3" fill="{mo_c}" fill-opacity="0.16" stroke="{mo_c}" stroke-width="0.7"/>')
-                parts.append(f'<text x="{bx + 178:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="{mo_c}">{escape(mo_l)}</text>')
+                parts.append(f'<text x="{bx + 18:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="{qc_c}">{escape(qc_txt)}</text>')
+                parts.append(f'<rect x="{bx + 42:.1f}" y="{y - 6.5:.1f}" width="76" height="13" rx="3" fill="{aff_c}" fill-opacity="0.16" stroke="{aff_c}" stroke-width="0.8"{aff_dash}/>')
+                parts.append(f'<text x="{bx + 80:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.2" font-weight="700" fill="{aff_c}">{escape(aff_l)}</text>')
+                parts.append(f'<rect x="{bx + 124:.1f}" y="{y - 6.5:.1f}" width="46" height="13" rx="3" fill="{tm_c}" fill-opacity="0.16" stroke="{tm_c}" stroke-width="0.7"/>')
+                parts.append(f'<text x="{bx + 147:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="{tm_c}">{escape(tm_l)}</text>')
+                parts.append(f'<rect x="{bx + 176:.1f}" y="{y - 6.5:.1f}" width="44" height="13" rx="3" fill="{mo_c}" fill-opacity="0.16" stroke="{mo_c}" stroke-width="0.7"/>')
+                parts.append(f'<text x="{bx + 198:.1f}" y="{y + 3.2:.1f}" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.5" font-weight="700" fill="{mo_c}">{escape(mo_l)}</text>')
             return
         child_ys = [coords[id(c)][1] for c in node.children]
         parts.append(
@@ -430,17 +433,25 @@ def render_phylo_svg(
     if has_wetlab:
         ly = h - 10
         legend_items = [
-            ("#047857", "KD ≤1 nM"),
-            ("#0B7A56", "≤10 nM / PASS / Mono ≥95%"),
-            ("#0B6BCB", "Tm ≥70 °C"),
-            ("#D97706", "WARN / Moderate"),
-            ("#C21E43", "FAIL / Low Tm / Weak"),
+            ("#047857", "KD ≤1 nM", False),
+            ("#0B7A56", "≤10 nM / PASS / Mono ≥95%", False),
+            ("#0B6BCB", "Tm ≥70 °C", False),
+            ("#4F46E5", "IC50/EC50", False),
+            ("#D97706", "WARN / Mod.", False),
+            ("#C21E43", "FAIL / Weak", False),
+            ("#78716C", "Dashed = Censored", True),
         ]
         lx = 16.0
-        for col, lbl in legend_items:
-            parts.append(f'<rect x="{lx:.1f}" y="{ly - 8:.1f}" width="8" height="8" rx="2" fill="{col}"/>')
+        for col, lbl, is_dashed in legend_items:
+            if is_dashed:
+                parts.append(
+                    f'<rect x="{lx:.1f}" y="{ly - 8:.1f}" width="8" height="8" rx="2" fill="{col}" fill-opacity="0.2" '
+                    f'stroke="{col}" stroke-width="0.9" stroke-dasharray="2,1"/>'
+                )
+            else:
+                parts.append(f'<rect x="{lx:.1f}" y="{ly - 8:.1f}" width="8" height="8" rx="2" fill="{col}"/>')
             parts.append(f'<text x="{lx + 11:.1f}" y="{ly - 1:.1f}" font-family="Arial, sans-serif" font-size="7.8" fill="#4B4F58">{escape(lbl)}</text>')
-            lx += 11.0 + len(lbl) * 4.7 + 12.0
+            lx += 11.0 + len(lbl) * 4.7 + 10.0
     parts.append("</g>")
     parts.append("</svg>")
     return "\n".join(parts)

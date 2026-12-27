@@ -280,7 +280,7 @@ def test_msa_svg_phylo_snapgene_and_security_hardening(tmp_path: Path):
         analyze_msa(">a\nACDEFGHI\n>b\nACDEFGHI\n", plddt_track=[90.0, 80.0])
 
     # SVG-01 & SVG-02: block_width<=0 rejected; gap cells never get crimson strict fill
-    res_gap = analyze_msa(">a\nACDE-FGHI\n>b\nACDE-FGHI\n>c\nACDEKFGHI\n", secondary_structure="HE")
+    res_gap = analyze_msa(">a\nACDE-FGHI\n>b\nACDE-FGHI\n>c\nACDEKFGHI\n", secondary_structure="HHHHEEEE")
     with pytest.raises(ValueError, match="block_width"):
         render_espript_svg(res_gap, block_width=0)
     svg = render_espript_svg(res_gap, block_width=20)

@@ -118,6 +118,7 @@ class MsaAnalyzeRequest(_StrictModel):
     plddt_track: list[float] | None = None
     esmc_entropy_track: list[float] | None = None
     mpnn_recovery_track: list[float] | None = None
+    similarity_threshold: float = Field(default=0.70, gt=0.0, le=1.0)
     max_preview_sequences: int = Field(default=2000, ge=1, le=20_000)
 
 
@@ -374,6 +375,7 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
                     plddt_track=req.plddt_track,
                     esmc_entropy_track=req.esmc_entropy_track,
                     mpnn_recovery_track=req.mpnn_recovery_track,
+                    similarity_threshold=req.similarity_threshold,
                     max_preview_sequences=req.max_preview_sequences,
                 )
         except Exception as exc:

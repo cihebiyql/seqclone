@@ -26,7 +26,7 @@ const CLUSTAL_COLORS: Record<string, string> = {
 };
 
 const DEMO_VHH_SS =
-  'CCEEEECCCTTEEEEEECCCEEEEEEEECCCTTTCCEEEEEECCCTTEEEEEEECCCTTTCCCEEEEECCCTTEEEEEEECCHHHEEEEEEECCCTTEEEEEEECCCTTCCCCCCCCCCEEEEEECC';
+  'CCEEEECCCTTEEEEEECCCEEEEEEEECCCTTTCCEEEEEECCCTTEEEEEEECCCTTTCCCEEEEECCCTTEEEEEEECCHHHEEEEEEECCCTTEEEEEEECCCTTCCCCCEEEEEECC';
 
 export function MsaCanvasViewer({
   lang,
@@ -241,7 +241,7 @@ export function MsaCanvasViewer({
       ctx.font = 'bold 8.5px Arial, sans-serif';
       ctx.fillStyle = '#767A86';
       ctx.fillText('QC', 148, 36);
-      ctx.fillText('KD', 166, 36);
+      ctx.fillText('Affin.', 166, 36);
       ctx.fillText('Tm', 208, 36);
       ctx.fillText('Mono', 244, 36);
     }
@@ -285,17 +285,26 @@ export function MsaCanvasViewer({
           ctx.arc(154, y + 9, 4, 0, Math.PI * 2);
           ctx.fill();
 
-          const drawCell = (x: number, w: number, col: string, txt: string) => {
+          const drawCell = (x: number, w: number, col: string, txt: string, dashed = false) => {
             ctx.fillStyle = col;
             ctx.fillRect(x, y + 2, w, rowH - 4);
+            if (dashed) {
+              ctx.save();
+              ctx.strokeStyle = '#FFFFFF';
+              ctx.setLineDash([2, 2]);
+              ctx.strokeRect(x + 0.5, y + 2.5, w - 1, rowH - 5);
+              ctx.restore();
+            }
             ctx.fillStyle = '#FFFFFF';
-            ctx.font = 'bold 8.5px Consolas, monospace';
-            ctx.fillText(txt.slice(0, 6), x + 2, y + 12);
+            ctx.font = 'bold 8px Consolas, monospace';
+            ctx.fillText(txt.slice(0, 7), x + 2, y + 12);
           };
-          const kdTxt = wrec.kd_nm != null ? `${wrec.kd_nm < 10 ? wrec.kd_nm.toFixed(1) : Math.round(wrec.kd_nm)}nM` : '-';
+          const rawAffLbl = String(wrec.labels?.affinity ?? 'n/a');
+          const affTxt = rawAffLbl === 'n/a' ? '-' : rawAffLbl.replace(/\s*nM$/i, '');
+          const isCensored = wrec.styles?.affinity === 'censored_dashed';
           const tmTxt = wrec.tm_c != null ? `${wrec.tm_c.toFixed(0)}°` : '-';
           const moTxt = wrec.monomer_pct != null ? `${wrec.monomer_pct.toFixed(0)}%` : '-';
-          drawCell(164, 40, wrec.colors.affinity, kdTxt);
+          drawCell(164, 40, wrec.colors.affinity, affTxt, isCensored);
           drawCell(207, 32, wrec.colors.tm, tmTxt);
           drawCell(242, 34, wrec.colors.monomer, moTxt);
         }
@@ -590,7 +599,7 @@ export function MsaCanvasViewer({
               <span className="font-semibold" style={{ color: hoveredWetlab.rec.colors.qc }}>
                 QC: {hoveredWetlab.rec.qc_status}
               </span>
-              <span>KD: <b>{hoveredWetlab.rec.labels.affinity}</b></span>
+              <span>Affinity: <b>{hoveredWetlab.rec.labels.affinity}</b></span>
               <span>Tm: <b>{hoveredWetlab.rec.labels.tm}</b></span>
               <span>Monomer: <b>{hoveredWetlab.rec.labels.monomer}</b></span>
               {hoveredWetlab.rec.expression_mg_l != null && <span>Titer: <b>{hoveredWetlab.rec.expression_mg_l} mg/L</b></span>}
