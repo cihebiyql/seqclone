@@ -25,6 +25,15 @@ const CLUSTAL_COLORS: Record<string, string> = {
   H: '#15A4A4', Y: '#15A4A4',
 };
 
+const STANDARD_AA = new Set('ACDEFGHIKLMNPQRSTVWY'.split(''));
+
+function formatCanvasAffinity(wrec: any): string {
+  const rawAffLbl = String(wrec?.labels?.affinity ?? 'n/a').trim();
+  if (!rawAffLbl || rawAffLbl.toLowerCase() === 'n/a') return '-';
+  // Never slice or truncate numeric digits/exponents; keep full metric + operator + value (compactly dropping trailing " nM")
+  return rawAffLbl.replace(/\s*nM$/i, '');
+}
+
 const DEMO_VHH_SS =
   'CCEEEECCCTTEEEEEECCCEEEEEEEECCCTTTCCEEEEEECCCTTEEEEEEECCCTTTCCCEEEEECCCTTEEEEEEECCHHHEEEEEEECCCTTEEEEEEECCCTTCCCCCEEEEEECC';
 
@@ -59,7 +68,19 @@ export function MsaCanvasViewer({
   const safeSvg = useMemo(() => (espriptSvg ? sanitizeSvgMarkup(espriptSvg) : ''), [espriptSvg]);
   const safeDeepUrl = useMemo(() => safeLocalDeepLink(selectedLink?.deep_link_url), [selectedLink]);
   const hasWetlab = Boolean(wetlabOverlay && wetlabOverlay.matched_count > 0);
-  const wetlabStripW = hasWetlab ? 132 : 0;
+  const affColW = useMemo(() => {
+    if (!hasWetlab) return 56;
+    const recs = Object.values((wetlabOverlay?.by_sequence_id ?? {}) as Record<string, any>);
+    let maxChars = 8;
+    for (const r of recs) {
+      const len = formatCanvasAffinity(r).length;
+      if (len > maxChars) maxChars = len;
+    }
+    return Math.max(58, Math.min(116, Math.ceil(maxChars * 5.2) + 8));
+  }, [hasWetlab, wetlabOverlay]);
+  const tmColX = 164 + affColW + 3;
+  const monoColX = tmColX + 35;
+  const wetlabStripW = hasWetlab ? monoColX + 38 - 148 : 0;
   const labelW = 148 + wetlabStripW;
 
   useEffect(() => {
@@ -148,6 +169,7 @@ export function MsaCanvasViewer({
         show_plm_tracks: true,
         msa_text: msaData?.num_sequences > 200 ? null : msaText.trim() || null,
         secondary_structure: ssTrack.trim() || null,
+        similarity_threshold: msaData?.similarity_threshold ?? null,
       });
       if (reqId !== reqIdRef.current) return;
       setEspriptSvg(res.svg);
@@ -241,9 +263,9 @@ export function MsaCanvasViewer({
       ctx.font = 'bold 8.5px Arial, sans-serif';
       ctx.fillStyle = '#767A86';
       ctx.fillText('QC', 148, 36);
-      ctx.fillText('Affin.', 166, 36);
-      ctx.fillText('Tm', 208, 36);
-      ctx.fillText('Mono', 244, 36);
+      ctx.fillText('Affin. (nM)', 166, 36);
+      ctx.fillText('Tm', tmColX + 2, 36);
+      ctx.fillText('Mono', monoColX + 2, 36);
     }
 
     const alnLen = msaData.alignment_length ?? 0;
@@ -255,9 +277,11 @@ export function MsaCanvasViewer({
         ctx.font = 'bold 9px Arial, sans-serif';
         ctx.fillText(String(c + 1), x + 1, 14);
       }
-      const ev = esmc[c] ?? 0.5;
-      ctx.fillStyle = '#0D9488';
-      ctx.fillRect(x + 2, 34 - ev * 12, cellW - 4, ev * 12);
+      const ev = esmc[c] ?? 0;
+      if (ev > 0) {
+        ctx.fillStyle = '#0D9488';
+        ctx.fillRect(x + 2, 34 - ev * 12, cellW - 4, ev * 12);
+      }
       const mp = masterPos[c];
       if (mp && cdrByMaster.has(mp)) {
         const cn = cdrByMaster.get(mp)!;
@@ -297,16 +321,16 @@ export function MsaCanvasViewer({
             }
             ctx.fillStyle = '#FFFFFF';
             ctx.font = 'bold 8px Consolas, monospace';
-            ctx.fillText(txt.slice(0, 7), x + 2, y + 12);
+            // Use maxWidth scaling instead of string slicing so numeric digits/exponents are NEVER truncated
+            ctx.fillText(txt, x + 3, y + 12, w - 6);
           };
-          const rawAffLbl = String(wrec.labels?.affinity ?? 'n/a');
-          const affTxt = rawAffLbl === 'n/a' ? '-' : rawAffLbl.replace(/\s*nM$/i, '');
+          const affTxt = formatCanvasAffinity(wrec);
           const isCensored = wrec.styles?.affinity === 'censored_dashed';
           const tmTxt = wrec.tm_c != null ? `${wrec.tm_c.toFixed(0)}°` : '-';
           const moTxt = wrec.monomer_pct != null ? `${wrec.monomer_pct.toFixed(0)}%` : '-';
-          drawCell(164, 40, wrec.colors.affinity, affTxt, isCensored);
-          drawCell(207, 32, wrec.colors.tm, tmTxt);
-          drawCell(242, 34, wrec.colors.monomer, moTxt);
+          drawCell(164, affColW, wrec.colors.affinity, affTxt, isCensored);
+          drawCell(tmColX, 32, wrec.colors.tm, tmTxt);
+          drawCell(monoColX, 34, wrec.colors.monomer, moTxt);
         }
       }
 
@@ -315,6 +339,7 @@ export function MsaCanvasViewer({
       for (let c = scrollCol; c < endCol; c++) {
         const ch = seq[c] || '-';
         const isGap = ch === '-' || ch === '.';
+        const isStandardAa = STANDARD_AA.has(ch);
         const x = labelW + (c - scrollCol) * cellW;
         if (scheme === 'espript') {
           const cls = espCls[c];
@@ -322,6 +347,10 @@ export function MsaCanvasViewer({
             ctx.fillStyle = '#FFFFFF';
             ctx.fillRect(x, y, cellW, rowH);
             ctx.fillStyle = '#94A3B8';
+          } else if (!isStandardAa) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(x, y, cellW, rowH);
+            ctx.fillStyle = '#64748B';
           } else if (cls === 'strict') {
             ctx.fillStyle = '#C81E1E';
             ctx.fillRect(x, y, cellW, rowH);
@@ -342,7 +371,7 @@ export function MsaCanvasViewer({
         ctx.fillText(ch, x + 3, y + 13);
       }
     }
-  }, [msaData, scheme, scrollRow, scrollCol, canvasWidth, dynamicCanvasH, wetlabOverlay, hasWetlab, labelW, visCols, visRows, cdrByMaster]);
+  }, [msaData, scheme, scrollRow, scrollCol, canvasWidth, dynamicCanvasH, wetlabOverlay, hasWetlab, affColW, tmColX, monoColX, labelW, visCols, visRows, cdrByMaster]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -598,8 +627,20 @@ export function MsaCanvasViewer({
               {hoveredWetlab.rec.well && <span className="font-mono text-[#767A86]">Well {hoveredWetlab.rec.well}</span>}
               <span className="font-semibold" style={{ color: hoveredWetlab.rec.colors.qc }}>
                 QC: {hoveredWetlab.rec.qc_status}
+                {hoveredWetlab.rec.qc_status_raw && hoveredWetlab.rec.qc_status === 'UNRECOGNIZED'
+                  ? ` (${hoveredWetlab.rec.qc_status_raw})`
+                  : ''}
               </span>
-              <span>Affinity: <b>{hoveredWetlab.rec.labels.affinity}</b></span>
+              <span>
+                Affinity:{' '}
+                <b>
+                  {Object.keys(hoveredWetlab.rec.affinity_metrics ?? {}).length > 1
+                    ? Object.values(hoveredWetlab.rec.affinity_metrics)
+                        .map((m: any) => m.label)
+                        .join(' · ')
+                    : hoveredWetlab.rec.labels.affinity}
+                </b>
+              </span>
               <span>Tm: <b>{hoveredWetlab.rec.labels.tm}</b></span>
               <span>Monomer: <b>{hoveredWetlab.rec.labels.monomer}</b></span>
               {hoveredWetlab.rec.expression_mg_l != null && <span>Titer: <b>{hoveredWetlab.rec.expression_mg_l} mg/L</b></span>}

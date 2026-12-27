@@ -314,7 +314,7 @@ def analyze_msa(
         ent_arr = np.minimum(1.0, -np.sum(probs * logp, axis=0) / math.log2(20.0))
         ent_arr = np.where(non_gap_cnt_arr > 0, ent_arr, 0.0)
 
-        # Restrict ESPript strict/similar conservation strictly to the 20 standard amino acids
+        # Restrict ESPript strict/similar conservation & entropy proxy strictly to the 20 standard amino acids
         # (unknown 'X', ambiguous 'B'/'Z', digits, '?' never score as conserved!)
         n_groups = len(SIMILARITY_GROUPS)
         grp_counts = np.zeros((n_groups, aln_len), dtype=np.int32)
@@ -327,19 +327,32 @@ def analyze_msa(
                     grp_counts[gid] += sym_counts[row_i]
         std_grp_max_arr = np.max(grp_counts, axis=0).astype(np.float64) / float(n_seq)
         if std_row_indices:
-            std_top_count_arr = np.max(sym_counts[std_row_indices, :], axis=0)
+            std_sym_counts = sym_counts[std_row_indices, :]
+            std_top_count_arr = np.max(std_sym_counts, axis=0)
+            std_cnt_arr = np.sum(std_sym_counts, axis=0, dtype=np.int32)
+            denom_std = np.maximum(1, std_cnt_arr).astype(np.float64)
+            std_probs = std_sym_counts.astype(np.float64) / denom_std[None, :]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                std_logp = np.where(std_probs > 0.0, np.log2(std_probs), 0.0)
+            std_ent_arr = np.minimum(1.0, -np.sum(std_probs * std_logp, axis=0) / math.log2(20.0))
+            std_ent_arr = np.where(std_cnt_arr > 0, std_ent_arr, 0.0)
         else:
             std_top_count_arr = np.zeros(aln_len, dtype=np.int32)
+            std_cnt_arr = np.zeros(aln_len, dtype=np.int32)
+            std_ent_arr = np.zeros(aln_len, dtype=np.float64)
     else:
         top_count_arr = np.zeros(aln_len, dtype=np.int32)
         top_code_arr = np.full(aln_len, gap_code, dtype=np.int32)
         ent_arr = np.zeros(aln_len, dtype=np.float64)
         std_grp_max_arr = np.zeros(aln_len, dtype=np.float64)
         std_top_count_arr = np.zeros(aln_len, dtype=np.int32)
+        std_cnt_arr = np.zeros(aln_len, dtype=np.int32)
+        std_ent_arr = np.zeros(aln_len, dtype=np.float64)
 
     top_freq_arr = top_count_arr.astype(np.float64) / float(n_seq)
     std_top_freq_arr = std_top_count_arr.astype(np.float64) / float(n_seq)
-    std_top_nongap_freq_arr = std_top_count_arr.astype(np.float64) / np.maximum(1, non_gap_cnt_arr).astype(np.float64)
+    std_frac_arr = std_cnt_arr.astype(np.float64) / float(n_seq)
+    msa_cons_proxy_arr = np.where(std_cnt_arr > 0, (1.0 - std_ent_arr) * std_frac_arr, 0.0)
 
     consensus_chars: list[str] = []
     conservation: list[float] = [round(float(v), 3) for v in np.where(non_gap_cnt_arr > 0, std_top_freq_arr, 0.0)]
@@ -358,9 +371,7 @@ def analyze_msa(
         consensus_chars.append(tc if tf >= 0.35 else tc.lower())
         if int(std_top_count_arr[col_i]) == n_seq and int(gap_cnt_arr[col_i]) == 0:
             espript_class.append("strict")
-        elif (float(std_grp_max_arr[col_i]) >= similarity_threshold and gf <= 0.25) or (
-            float(std_top_nongap_freq_arr[col_i]) >= 0.85 and gf <= 0.15
-        ):
+        elif float(std_grp_max_arr[col_i]) >= similarity_threshold and gf <= 0.25:
             espript_class.append("similar")
         else:
             espript_class.append("none")
@@ -383,7 +394,7 @@ def analyze_msa(
             auto_cdrs = []
 
     esmc_provenance = "user_esmc_track" if valid_esmc else "msa_entropy_proxy"
-    effective_esmc = valid_esmc if valid_esmc else [round(1.0 - e, 3) for e in shannon_entropy]
+    effective_esmc = valid_esmc if valid_esmc else [round(float(v), 3) for v in msa_cons_proxy_arr]
 
     mean_id = round(float(np.mean(identities[1:])) if len(identities) > 1 else 100.0, 1)
     strict_cnt = sum(1 for c in espript_class if c == "strict")

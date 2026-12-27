@@ -134,6 +134,7 @@ class EspriptRequest(_StrictModel):
     show_plm_tracks: bool = True
     msa_text: str | None = Field(default=None, max_length=20_000_000)
     secondary_structure: str | None = Field(default=None, max_length=200_000)
+    similarity_threshold: float | None = Field(default=None, gt=0.0, le=1.0)
 
 
 class AntibodyRequest(_StrictModel):
@@ -407,6 +408,7 @@ def create_app(engine: SeqCloneEngine | None = None, session_token: str | None =
                     show_plm_tracks=req.show_plm_tracks,
                     msa_text=req.msa_text,
                     secondary_structure=req.secondary_structure,
+                    similarity_threshold=req.similarity_threshold,
                 )
                 return {"svg": svg}
         except Exception as exc:

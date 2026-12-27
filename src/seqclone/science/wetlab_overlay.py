@@ -33,7 +33,14 @@ _QC_COL_ALIASES: tuple[str, ...] = ("overall_qc", "qc_status", "qc", "status")
 _QC_PASS_SET = frozenset({"PASS", "PASSED", "OK", "GOOD", "GREEN", "ACCEPT", "ACCEPTED"})
 _QC_WARN_SET = frozenset({"WARN", "WARNING", "CAUTION", "AMBER", "YELLOW", "COMPLEX", "BORDERLINE", "MARGINAL"})
 _QC_FAIL_SET = frozenset({"FAIL", "FAILED", "REJECT", "REJECTED", "BAD", "RED"})
-_QC_UNMEASURED_SET = frozenset({"UNMEASURED", "NA", "N/A", "ND", "NONE", "NULL", "-"})
+_QC_UNMEASURED_SET = frozenset({"UNMEASURED"})
+_QC_SEVERITY: dict[str, int] = {
+    "FAIL": 4,
+    "UNRECOGNIZED": 3,
+    "WARN": 2,
+    "PASS": 1,
+    "UNMEASURED": 0,
+}
 
 _NA_TOKENS = frozenset({"", "na", "n/a", "nan", "none", "null", "-", "nd"})
 
@@ -218,14 +225,15 @@ def _normalize_qc(raw: Any) -> tuple[str, str | None, str]:
     """Normalize explicit QC status strictly.
 
     Returns `(status, raw_str_or_None, source)`:
-      - Empty / None -> `("UNMEASURED", None, "unmeasured")`
-      - Recognized whitelist -> `("PASS"|"WARN"|"FAIL"|"UNMEASURED", raw_str, "explicit")`
+      - Empty / None / missing placeholder (`NA`, `N/A`, `ND`, `None`, `null`, `-`) -> `("UNMEASURED", None, "unmeasured")`
+      - Explicit `"UNMEASURED"` -> `("UNMEASURED", raw_str, "explicit")`
+      - Recognized whitelist -> `("PASS"|"WARN"|"FAIL", raw_str, "explicit")`
       - Any non-empty unrecognized string -> `("UNRECOGNIZED", raw_str, "unrecognized_explicit")`
     """
     if raw is None:
         return "UNMEASURED", None, "unmeasured"
     s_raw = str(raw).strip()
-    if not s_raw:
+    if s_raw.lower() in _NA_TOKENS:
         return "UNMEASURED", None, "unmeasured"
     s = s_raw.upper()
     if s in _QC_PASS_SET:
@@ -474,7 +482,7 @@ def _enrich_record(
             primary_affinity = affinity_metrics[m_key]
             break
 
-    # Resolve QC strictly across ALL supplied QC columns before considering fallback inference
+    # Resolve QC strictly across ALL supplied QC columns (strictest severity wins; missing NA placeholders never mask FAIL)
     non_empty_qcs: list[tuple[str, str, str, str]] = []
     for col_name, raw_val in qc_candidates:
         st, raw_str, src = _normalize_qc(raw_val)
@@ -482,15 +490,16 @@ def _enrich_record(
             non_empty_qcs.append((col_name, st, raw_str, src))
 
     if non_empty_qcs:
-        _, qc, qc_raw, qc_source = non_empty_qcs[0]
-        if len(non_empty_qcs) > 1:
-            distinct_sts = {item[1] for item in non_empty_qcs}
-            if len(distinct_sts) > 1:
-                warnings.append(
-                    f"Conflicting QC columns supplied ({', '.join(f'{c}={r}' for c, _, r, _ in non_empty_qcs)}); "
-                    f"retained highest-priority value '{qc_raw}'."
-                )
-                alarms.append("QC:CONFLICTING_COLUMNS")
+        strictest = max(non_empty_qcs, key=lambda item: _QC_SEVERITY.get(item[1], -1))
+        _, qc, qc_raw, qc_source = strictest
+        non_unm = [item for item in non_empty_qcs if item[1] != "UNMEASURED"]
+        distinct_non_unm = {item[1] for item in non_unm}
+        if len(distinct_non_unm) > 1:
+            warnings.append(
+                f"Conflicting QC columns supplied ({', '.join(f'{c}={r}' for c, _, r, _ in non_empty_qcs)}); "
+                f"retained strictest status '{qc}' ('{qc_raw}')."
+            )
+            alarms.append("QC:CONFLICTING_COLUMNS")
         if qc == "UNRECOGNIZED":
             warnings.append(
                 f"Unrecognized QC status '{qc_raw}' preserved as UNRECOGNIZED (not promoted to PASS)."
@@ -688,6 +697,161 @@ def parse_wetlab_assay_data(text: str) -> dict[str, Any]:
     }
 
 
+def _merge_construct_records(recs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Merge multiple assay rows (e.g. cross-plate SPR + cell assay) for the same construct_id safely.
+
+    Never lets a later row silently drop an earlier row's metrics or wash out FAIL/UNRECOGNIZED to PASS:
+      - QC precedence: FAIL > UNRECOGNIZED > WARN > PASS > UNMEASURED (with explicit conflict warning)
+      - Non-conflicting metrics (e.g. Kd from Plate 1 + EC50 from Plate 2) are all preserved
+      - Conflicting measurements on the same metric retain the most conservative (worst) value, emit a warning,
+        and keep all raw source rows under `source_records`.
+    """
+    if len(recs) == 1:
+        return recs[0]
+
+    cid = next((str(r.get("construct_id") or "").strip() for r in recs if r.get("construct_id")), "")
+    first = recs[0]
+    warnings: list[str] = []
+    alarms: list[str] = []
+    for r in recs:
+        for w in r.get("warnings") or []:
+            if w not in warnings:
+                warnings.append(w)
+        for a in r.get("qc_alarms") or []:
+            if a not in alarms:
+                alarms.append(a)
+
+    # 1. Strictest QC precedence
+    strictest_rec = max(recs, key=lambda r: _QC_SEVERITY.get(str(r.get("qc_status") or "UNMEASURED"), -1))
+    qc = str(strictest_rec.get("qc_status") or "UNMEASURED")
+    qc_raw = strictest_rec.get("qc_status_raw")
+    qc_source = str(strictest_rec.get("qc_status_source") or "unmeasured")
+    non_unm_qcs = [str(r.get("qc_status") or "UNMEASURED") for r in recs if r.get("qc_status") != "UNMEASURED"]
+    if len(set(non_unm_qcs)) > 1:
+        warnings.append(
+            f"Merged {len(recs)} rows for construct '{cid or first.get('well')}' with conflicting QC statuses "
+            f"({', '.join(non_unm_qcs)}); retained strictest '{qc}'."
+        )
+        if "QC:MERGED_ROW_CONFLICT" not in alarms:
+            alarms.append("QC:MERGED_ROW_CONFLICT")
+
+    # 2. Merge affinity metrics independently per physical quantity (conservative worst on duplicate conflicts)
+    merged_affinity_metrics: dict[str, dict[str, Any]] = {}
+    metric_scalars: dict[str, float | None] = {}
+    for m_key in _METRIC_PRIORITY:
+        entries = [r["affinity_metrics"][m_key] for r in recs if m_key in (r.get("affinity_metrics") or {})]
+        if not entries:
+            metric_scalars[f"{m_key}_nm"] = None
+            metric_scalars[f"{m_key}_nm_upper_bound"] = None
+            metric_scalars[f"{m_key}_nm_lower_bound"] = None
+            continue
+
+        distinct_sigs = {(e["censoring"], e["value_nm"]) for e in entries}
+        # Most conservative (worst) measurement by sort_key (higher value or right-censored '>' wins)
+        chosen = max(entries, key=lambda e: tuple(e["sort_key"]))
+        if len(distinct_sigs) > 1:
+            warnings.append(
+                f"Conflicting {m_key.upper()} measurements across merged rows for construct '{cid or first.get('well')}'; "
+                f"retained most conservative value ({chosen['label']}) and preserved all rows in 'source_records'."
+            )
+            tag = f"WETLAB:DUPLICATE_METRIC_CONFLICT({m_key.upper()})"
+            if tag not in alarms:
+                alarms.append(tag)
+
+        merged_affinity_metrics[m_key] = chosen
+        metric_scalars[f"{m_key}_nm"] = chosen["value_nm"] if chosen["censoring"] == "none" else None
+        metric_scalars[f"{m_key}_nm_upper_bound"] = (
+            chosen["value_nm"] if chosen["censoring"] == "upper_bound" else None
+        )
+        metric_scalars[f"{m_key}_nm_lower_bound"] = (
+            chosen["value_nm"] if chosen["censoring"] == "lower_bound" else None
+        )
+
+    primary_affinity: dict[str, Any] | None = None
+    for m_key in _METRIC_PRIORITY:
+        if m_key in merged_affinity_metrics:
+            primary_affinity = merged_affinity_metrics[m_key]
+            break
+
+    # 3. Merge biophysical scalars conservatively (lower Tm / Monomer / Expression is worse)
+    def _merge_min_scalar(field: str, label_name: str) -> float | None:
+        vals = [float(r[field]) for r in recs if r.get(field) is not None]
+        if not vals:
+            return None
+        if len(set(vals)) > 1:
+            warnings.append(
+                f"Conflicting {label_name} values across merged rows for construct '{cid or first.get('well')}'; "
+                f"retained conservative minimum ({min(vals)})."
+            )
+        return min(vals)
+
+    tm = _merge_min_scalar("tm_c", "Tm")
+    mono = _merge_min_scalar("monomer_pct", "Monomer%")
+    expr = _merge_min_scalar("expression_mg_l", "Expression")
+
+    aff_col, aff_lbl, _, aff_style = _affinity_style_and_color(primary_affinity)
+    tm_col, tm_lbl = _tm_color(tm)
+    mono_col, mono_lbl = _monomer_color(mono)
+
+    colors: dict[str, str] = {
+        "qc": _qc_color(qc),
+        "affinity": aff_col,
+        "tm": tm_col,
+        "monomer": mono_col,
+    }
+    labels: dict[str, str] = {
+        "affinity": aff_lbl,
+        "tm": tm_lbl,
+        "monomer": mono_lbl,
+    }
+    for m_key, m_info in merged_affinity_metrics.items():
+        colors[m_key] = str(m_info["color"])
+        labels[m_key] = str(m_info["label"])
+
+    plates = list(dict.fromkeys(str(r["plate"]) for r in recs if r.get("plate")))
+    wells = list(dict.fromkeys(str(r["well"]) for r in recs if r.get("well")))
+
+    return {
+        "well": first.get("well"),
+        "plate": first.get("plate"),
+        "plates": plates,
+        "wells": wells,
+        "construct_id": cid,
+        "kd_nm": metric_scalars["kd_nm"],
+        "kd_nm_upper_bound": metric_scalars["kd_nm_upper_bound"],
+        "kd_nm_lower_bound": metric_scalars["kd_nm_lower_bound"],
+        "ki_nm": metric_scalars["ki_nm"],
+        "ki_nm_upper_bound": metric_scalars["ki_nm_upper_bound"],
+        "ki_nm_lower_bound": metric_scalars["ki_nm_lower_bound"],
+        "ic50_nm": metric_scalars["ic50_nm"],
+        "ic50_nm_upper_bound": metric_scalars["ic50_nm_upper_bound"],
+        "ic50_nm_lower_bound": metric_scalars["ic50_nm_lower_bound"],
+        "ec50_nm": metric_scalars["ec50_nm"],
+        "ec50_nm_upper_bound": metric_scalars["ec50_nm_upper_bound"],
+        "ec50_nm_lower_bound": metric_scalars["ec50_nm_lower_bound"],
+        "xc50_nm": metric_scalars["xc50_nm"],
+        "xc50_nm_upper_bound": metric_scalars["xc50_nm_upper_bound"],
+        "xc50_nm_lower_bound": metric_scalars["xc50_nm_lower_bound"],
+        "affinity_metrics": merged_affinity_metrics,
+        "primary_affinity": primary_affinity,
+        "tm_c": tm,
+        "monomer_pct": mono,
+        "expression_mg_l": expr,
+        "qc_status": qc,
+        "qc_status_raw": qc_raw,
+        "qc_status_source": qc_source,
+        "qc_alarms": alarms,
+        "warnings": warnings,
+        "colors": colors,
+        "labels": labels,
+        "styles": {
+            "affinity": aff_style,
+        },
+        "merged_row_count": len(recs),
+        "source_records": recs,
+    }
+
+
 def map_wetlab_to_sequences(
     assay_parsed: dict[str, Any],
     sequence_ids: list[str],
@@ -695,7 +859,8 @@ def map_wetlab_to_sequences(
 ) -> dict[str, Any]:
     """Join parsed wet-lab records onto MSA sequence IDs / phylogram taxa with plate-aware (plate, well) integrity.
 
-    Never collapses duplicate wells across different plates (e.g. `P1:A1` vs `P2:A1`); flags/rejects ambiguous well joins.
+    Never collapses duplicate wells across different plates (e.g. `P1:A1` vs `P2:A1`); merges multi-row / cross-plate
+    records for the same `construct_id` using strictest QC precedence without silently dropping metrics.
     """
     records: list[dict[str, Any]] = assay_parsed.get("records") or []
 
@@ -720,8 +885,8 @@ def map_wetlab_to_sequences(
             plate_well_to_cid[(plate_u, well_u)] = cid
             bare_well_cids.setdefault(well_u, set()).add(cid)
 
-    by_exact: dict[str, dict[str, Any]] = {}
-    by_norm: dict[str, dict[str, Any]] = {}
+    by_norm_groups: dict[str, list[dict[str, Any]]] = {}
+    exact_to_norm: dict[str, str] = {}
     by_plate_well: dict[tuple[str, str], dict[str, Any]] = {}
     bare_well_records: dict[str, list[dict[str, Any]]] = {}
 
@@ -744,19 +909,35 @@ def map_wetlab_to_sequences(
                 elif not plate and len(bare_well_cids.get(well, set())) == 1:
                     cid = next(iter(bare_well_cids[well]))
         if cid:
-            by_exact[cid] = rec
-            by_norm[_norm_id_key(cid)] = rec
+            nk = _norm_id_key(cid)
+            by_norm_groups.setdefault(nk, []).append(rec)
+            exact_to_norm[cid] = nk
 
+    merged_by_norm: dict[str, dict[str, Any]] = {}
+    merged_construct_ids: list[str] = []
+    merge_warnings: list[str] = []
+    for nk, grp in by_norm_groups.items():
+        merged = _merge_construct_records(grp)
+        merged_by_norm[nk] = merged
+        if len(grp) > 1:
+            mcid = merged.get("construct_id") or nk
+            merged_construct_ids.append(mcid)
+            for w in merged.get("warnings") or []:
+                pref = f"{mcid}: {w}"
+                if pref not in merge_warnings:
+                    merge_warnings.append(pref)
+
+    by_exact: dict[str, dict[str, Any]] = {cid: merged_by_norm[nk] for cid, nk in exact_to_norm.items()}
     ambiguous_wells = sorted(w for w, recs in bare_well_records.items() if len(recs) > 1)
 
     matched: dict[str, dict[str, Any]] = {}
     for sid in sequence_ids:
         hit = by_exact.get(sid)
         if hit is None:
-            hit = by_norm.get(_norm_id_key(sid))
+            hit = merged_by_norm.get(_norm_id_key(sid))
         if hit is None:
             base_id = sid.split("|", 1)[0]
-            hit = by_exact.get(base_id) or by_norm.get(_norm_id_key(base_id))
+            hit = by_exact.get(base_id) or merged_by_norm.get(_norm_id_key(base_id))
         if hit is None:
             # Direct plate:well or unambiguous bare well match
             sid_u = sid.strip().upper()
@@ -775,10 +956,14 @@ def map_wetlab_to_sequences(
                         candidates.append(by_plate_well[(p_u, w_u)])
                     elif ("", w_u) in by_plate_well and w_u not in ambiguous_wells:
                         candidates.append(by_plate_well[("", w_u)])
-            if len(candidates) == 1:
-                hit = candidates[0]
+            if candidates:
+                hit = _merge_construct_records(candidates)
+                if len(candidates) > 1 and sid not in merged_construct_ids:
+                    merged_construct_ids.append(sid)
         if hit is not None:
             matched[sid] = hit
+
+    all_warnings = list(dict.fromkeys([*(assay_parsed.get("warnings") or []), *merge_warnings]))
 
     return {
         "source_format": assay_parsed.get("source_format", "unknown"),
@@ -786,8 +971,9 @@ def map_wetlab_to_sequences(
         "total_sequences": len(sequence_ids),
         "matched_count": len(matched),
         "ambiguous_wells": ambiguous_wells,
+        "merged_construct_ids": sorted(merged_construct_ids),
         "qc_counts": assay_parsed.get("qc_counts", {}),
-        "warnings": assay_parsed.get("warnings", []),
+        "warnings": all_warnings,
         "by_sequence_id": matched,
         "records": records,
     }

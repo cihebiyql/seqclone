@@ -254,9 +254,30 @@ class SeqCloneEngine:
         show_plm_tracks: bool = True,
         msa_text: str | None = None,
         secondary_structure: str | None = None,
+        similarity_threshold: float | None = None,
     ) -> str:
         if msa_text is not None and msa_text.strip():
-            self.run_msa(text=msa_text, secondary_structure=secondary_structure, max_preview_sequences=max(50, max_sequences))
+            fp = hashlib.sha256(msa_text.encode("utf-8", errors="replace")).hexdigest()[:16]
+            if similarity_threshold is not None:
+                eff_threshold = similarity_threshold
+            elif self.last_msa is not None and fp == self.last_msa_fingerprint:
+                eff_threshold = float(self.last_msa.get("similarity_threshold", 0.70))
+            else:
+                eff_threshold = 0.70
+            self.run_msa(
+                text=msa_text,
+                secondary_structure=secondary_structure,
+                similarity_threshold=eff_threshold,
+                max_preview_sequences=max(50, max_sequences),
+            )
+        elif similarity_threshold is not None and self.last_msa_text:
+            prev_ss = (self.last_msa.get("tracks") or {}).get("secondary_structure") if self.last_msa else None
+            self.run_msa(
+                text=self.last_msa_text,
+                secondary_structure=secondary_structure if secondary_structure is not None else (prev_ss or None),
+                similarity_threshold=similarity_threshold,
+                max_preview_sequences=max(50, max_sequences),
+            )
         if self.last_msa is None:
             raise RuntimeError("No MSA loaded yet. Call run_msa first or supply msa_text.")
         return render_espript_svg(

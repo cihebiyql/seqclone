@@ -48,7 +48,13 @@ export const seqcloneApi = {
     return await resp.text();
   },
   analyzeMsa: (
-    body: { text: string; fmt?: string; secondary_structure?: string | null; max_preview_sequences?: number },
+    body: {
+      text: string;
+      fmt?: string;
+      secondary_structure?: string | null;
+      similarity_threshold?: number;
+      max_preview_sequences?: number;
+    },
     signal?: AbortSignal,
   ) => apiJson<any>('/api/msa/analyze', { method: 'POST', body: JSON.stringify(body), signal }),
   benchmarkMsa: (num_sequences = 10000, length = 120, signal?: AbortSignal) =>
@@ -61,6 +67,7 @@ export const seqcloneApi = {
       show_plm_tracks?: boolean;
       msa_text?: string | null;
       secondary_structure?: string | null;
+      similarity_threshold?: number | null;
     },
     signal?: AbortSignal,
   ) => apiJson<{ svg: string }>('/api/msa/espript-svg', { method: 'POST', body: JSON.stringify(body), signal }),

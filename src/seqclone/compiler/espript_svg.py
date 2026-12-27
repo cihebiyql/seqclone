@@ -397,7 +397,10 @@ def render_espript_svg(
             )
             for ci in range(c0, c1):
                 x0 = left_margin + (ci - c0) * char_w
-                v = max(0.06, min(1.0, float(esmc[ci])))
+                v_raw = max(0.0, min(1.0, float(esmc[ci])))
+                if v_raw <= 0.0:
+                    continue
+                v = max(0.06, v_raw)
                 bh = v * 12.0
                 parts.append(
                     f'<rect x="{x0 + 1.3:.1f}" y="{cur_y + 12.0 - bh:.1f}" width="{char_w - 2.6:.1f}" height="{bh:.1f}" rx="1" fill="#0D9488" fill-opacity="0.82"/>'
