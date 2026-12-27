@@ -412,6 +412,9 @@ def _infer_qc_from_metrics(
         elif val > warn_cut:
             warn_reasons.append(f"INFERRED_QC:MODERATE_{metric.upper()}")
 
+        if meas.get("conflict"):
+            warn_reasons.append(f"INFERRED_QC:METRIC_CONFLICT_{metric.upper()}")
+
     if fail_reasons:
         inferred_alarms.extend(fail_reasons)
         return "FAIL", "inferred_from_metrics", inferred_alarms
@@ -419,6 +422,145 @@ def _infer_qc_from_metrics(
         inferred_alarms.extend(warn_reasons)
         return "WARN", "inferred_from_metrics", inferred_alarms
     return "PASS", "inferred_from_metrics", []
+
+
+def _style_affinity_entry(meas: dict[str, Any]) -> dict[str, Any]:
+    col_c, lbl_c, scale_c, style_c = _affinity_style_and_color(meas)
+    return {
+        **meas,
+        "label": lbl_c,
+        "color": col_c,
+        "color_scale": scale_c,
+        "style": style_c,
+    }
+
+
+def _point_compatible_with_bound(pt_val: float, bound: dict[str, Any]) -> bool:
+    b_val = float(bound["value_nm"])
+    op = str(bound["operator"])
+    tol = 1e-12 * max(abs(pt_val), abs(b_val), 1.0)
+    if op == "<":
+        return pt_val < b_val - tol
+    if op == "<=":
+        return pt_val <= b_val + tol
+    if op == ">":
+        return pt_val > b_val + tol
+    if op == ">=":
+        return pt_val >= b_val - tol
+    return True
+
+
+def _bounds_compatible(lb: dict[str, Any], ub: dict[str, Any]) -> bool:
+    l_val = float(lb["value_nm"])
+    u_val = float(ub["value_nm"])
+    tol = 1e-12 * max(abs(l_val), abs(u_val), 1.0)
+    if l_val < u_val - tol:
+        return True
+    if abs(l_val - u_val) <= tol:
+        return str(lb["operator"]) == ">=" and str(ub["operator"]) == "<="
+    return False
+
+
+def _merge_metric_entries(
+    m_key: str,
+    entries: list[dict[str, Any]],
+    *,
+    cid_label: str,
+    warnings: list[str],
+    alarms: list[str],
+) -> tuple[dict[str, Any], float | None, float | None, float | None]:
+    """Combine point estimates and censored bounds for a single physical metric without losing information.
+
+    Rules:
+      1. Multiple finite point estimates -> geometric mean (preserving `replicates` and `range_nm`; warn if >=10x spread).
+      2. Point estimate + compatible bound (e.g. 10 nM + <50 nM, or 5000 nM + >50 nM) -> retain point estimate without conflict.
+      3. Point estimate + contradictory bound (e.g. 180 nM + <=50 nM) -> flag conflict and retain BOTH scalar observations.
+      4. Bounds only -> keep tightest upper/lower bounds and flag contradiction if lower bound exceeds upper bound.
+    """
+    styled = [e if "label" in e else _style_affinity_entry(e) for e in entries]
+    points = [e for e in styled if e["censoring"] == "none"]
+    ubs = [e for e in styled if e["censoring"] == "upper_bound"]
+    lbs = [e for e in styled if e["censoring"] == "lower_bound"]
+
+    if points:
+        p_vals = [float(p["value_nm"]) for p in points]
+        if len(p_vals) == 1:
+            est_val = p_vals[0]
+            chosen = {k: v for k, v in points[0].items() if k not in ("conflict", "conflicting_bounds")}
+        else:
+            est_val = _sig_float(math.exp(sum(math.log(v) for v in p_vals) / float(len(p_vals))))
+            val_min, val_max = min(p_vals), max(p_vals)
+            base_meas = {
+                "metric": m_key,
+                "metric_label": _METRIC_LABELS[m_key],
+                "value_nm": est_val,
+                "raw_value": f"gmean({', '.join(str(p['raw_value']) for p in points)})",
+                "source_unit": "nM",
+                "censored": False,
+                "censoring": "none",
+                "operator": "=",
+                "sort_key": [0, est_val, 0],
+                "aggregation": "geometric_mean",
+                "replicates": p_vals,
+                "replicate_count": len(p_vals),
+                "range_nm": [val_min, val_max],
+            }
+            chosen = _style_affinity_entry(base_meas)
+            if val_max / max(val_min, 1e-300) >= 10.0:
+                msg = (
+                    f"Large (>=10-fold) {m_key.upper()} replicate spread for construct '{cid_label}' "
+                    f"(range {val_min}–{val_max} nM; geometric mean {chosen['label']})."
+                )
+                if msg not in warnings:
+                    warnings.append(msg)
+                spread_tag = f"WETLAB:REPLICATE_SPREAD({m_key.upper()})"
+                if spread_tag not in alarms:
+                    alarms.append(spread_tag)
+
+        ub_val = min(float(b["value_nm"]) for b in ubs) if ubs else None
+        lb_val = max(float(b["value_nm"]) for b in lbs) if lbs else None
+        conflicting = [b for b in (*ubs, *lbs) if not _point_compatible_with_bound(est_val, b)]
+        if conflicting:
+            chosen["conflict"] = True
+            chosen["conflicting_bounds"] = conflicting
+            msg = (
+                f"Contradictory {m_key.upper()} observations for construct '{cid_label}': "
+                f"point estimate {chosen['label']} conflicts with {', '.join(str(b['label']) for b in conflicting)}; "
+                "both point estimate and censored bound scalars retained."
+            )
+            if msg not in warnings:
+                warnings.append(msg)
+            conflict_tag = f"WETLAB:BOUND_CONFLICT({m_key.upper()})"
+            if conflict_tag not in alarms:
+                alarms.append(conflict_tag)
+        return chosen, est_val, ub_val, lb_val
+
+    tightest_ub = min(ubs, key=lambda b: (float(b["value_nm"]), 0 if b["operator"] == "<" else 1)) if ubs else None
+    tightest_lb = max(lbs, key=lambda b: (float(b["value_nm"]), 1 if b["operator"] == ">" else 0)) if lbs else None
+    ub_val = float(tightest_ub["value_nm"]) if tightest_ub else None
+    lb_val = float(tightest_lb["value_nm"]) if tightest_lb else None
+
+    if tightest_lb is not None and tightest_ub is not None:
+        chosen = {k: v for k, v in tightest_lb.items() if k not in ("conflict", "conflicting_bounds", "interval_nm")}
+        if _bounds_compatible(tightest_lb, tightest_ub):
+            chosen["interval_nm"] = [lb_val, ub_val]
+        else:
+            chosen["conflict"] = True
+            chosen["conflicting_bounds"] = [tightest_ub]
+            msg = (
+                f"Contradictory {m_key.upper()} bounds for construct '{cid_label}': "
+                f"{tightest_lb['label']} conflicts with {tightest_ub['label']}; both bounds retained."
+            )
+            if msg not in warnings:
+                warnings.append(msg)
+            conflict_tag = f"WETLAB:BOUND_CONFLICT({m_key.upper()})"
+            if conflict_tag not in alarms:
+                alarms.append(conflict_tag)
+        return chosen, None, ub_val, lb_val
+
+    single = tightest_ub if tightest_ub is not None else tightest_lb
+    assert single is not None
+    return {k: v for k, v in single.items() if k not in ("conflict", "conflicting_bounds")}, None, ub_val, lb_val
 
 
 def _enrich_record(
@@ -430,6 +572,7 @@ def _enrich_record(
     tm = _parse_opt_float(rec.get("tm_c"))
     mono = _parse_opt_float(rec.get("monomer_pct"))
     expr = _parse_opt_float(rec.get("expression_mg_l"))
+    cid_label = str(rec.get("construct_id") or rec.get("well") or "construct").strip()
 
     raw_alarms = rec.get("qc_alarms")
     if isinstance(raw_alarms, list):
@@ -449,38 +592,37 @@ def _enrich_record(
         for prev in existing:
             if prev["censoring"] == meas["censoring"]:
                 raise ValueError(
-                    f"Duplicate {m_key.upper()} measurement on construct '{rec.get('construct_id') or rec.get('well')}' "
+                    f"Duplicate {m_key.upper()} measurement on construct '{cid_label}' "
                     f"from column '{col_name}'."
                 )
         existing.append(meas)
 
-    # Canonical scalar fields per metric (split identities: kd/ki/ic50/ec50/xc50)
+    # Canonical scalar fields per metric via unified _merge_metric_entries (catches single-row point+bound / lb+ub conflicts!)
     metric_scalars: dict[str, float | None] = {}
     affinity_metrics: dict[str, dict[str, Any]] = {}
     for m_key in _METRIC_PRIORITY:
         entries = per_metric_entries.get(m_key, [])
-        pt = next((e for e in entries if e["censoring"] == "none"), None)
-        ub = next((e for e in entries if e["censoring"] == "upper_bound"), None)
-        lb = next((e for e in entries if e["censoring"] == "lower_bound"), None)
+        if not entries:
+            metric_scalars[f"{m_key}_nm"] = None
+            metric_scalars[f"{m_key}_nm_upper_bound"] = None
+            metric_scalars[f"{m_key}_nm_lower_bound"] = None
+            continue
 
-        metric_scalars[f"{m_key}_nm"] = pt["value_nm"] if pt else None
-        metric_scalars[f"{m_key}_nm_upper_bound"] = ub["value_nm"] if ub else None
-        metric_scalars[f"{m_key}_nm_lower_bound"] = lb["value_nm"] if lb else None
-
-        chosen = pt or ub or lb
-        if chosen is not None:
-            col_c, lbl_c, scale_c, style_c = _affinity_style_and_color(chosen)
-            affinity_metrics[m_key] = {
-                **chosen,
-                "label": lbl_c,
-                "color": col_c,
-                "color_scale": scale_c,
-                "style": style_c,
-            }
-            if m_key == "xc50":
-                warnings.append(
-                    "Generic 'xc50' column supplied without distinguishing IC50 vs EC50; prefer explicit 'ic50_nm' or 'ec50_nm'."
-                )
+        chosen, pt_v, ub_v, lb_v = _merge_metric_entries(
+            m_key,
+            entries,
+            cid_label=cid_label,
+            warnings=warnings,
+            alarms=alarms,
+        )
+        affinity_metrics[m_key] = chosen
+        metric_scalars[f"{m_key}_nm"] = pt_v
+        metric_scalars[f"{m_key}_nm_upper_bound"] = ub_v
+        metric_scalars[f"{m_key}_nm_lower_bound"] = lb_v
+        if m_key == "xc50":
+            warnings.append(
+                "Generic 'xc50' column supplied without distinguishing IC50 vs EC50; prefer explicit 'ic50_nm' or 'ec50_nm'."
+            )
 
     primary_affinity: dict[str, Any] | None = None
     for m_key in _METRIC_PRIORITY:
@@ -716,142 +858,59 @@ def parse_wetlab_assay_data(text: str) -> dict[str, Any]:
     }
 
 
-def _point_compatible_with_bound(pt_val: float, bound: dict[str, Any]) -> bool:
-    b_val = float(bound["value_nm"])
-    op = str(bound["operator"])
-    tol = 1e-12 * max(abs(pt_val), abs(b_val), 1.0)
-    if op == "<":
-        return pt_val < b_val - tol
-    if op == "<=":
-        return pt_val <= b_val + tol
-    if op == ">":
-        return pt_val > b_val + tol
-    if op == ">=":
-        return pt_val >= b_val - tol
-    return True
+def _collect_row_metric_entries(rec: dict[str, Any], m_key: str) -> list[dict[str, Any]]:
+    """Collect primary metric entry plus any auxiliary upper/lower bound scalars attached to a single row."""
+    out: list[dict[str, Any]] = []
+    am = (rec.get("affinity_metrics") or {}).get(m_key)
+    seen_bounds: set[tuple[str, float]] = set()
+    if am is not None:
+        out.append(am)
+        if am.get("censoring") in ("upper_bound", "lower_bound"):
+            seen_bounds.add((str(am["censoring"]), float(am["value_nm"])))
+        for cb in am.get("conflicting_bounds") or []:
+            sig = (str(cb["censoring"]), float(cb["value_nm"]))
+            if sig not in seen_bounds:
+                seen_bounds.add(sig)
+                out.append(cb)
 
-
-def _bounds_compatible(lb: dict[str, Any], ub: dict[str, Any]) -> bool:
-    l_val = float(lb["value_nm"])
-    u_val = float(ub["value_nm"])
-    tol = 1e-12 * max(abs(l_val), abs(u_val), 1.0)
-    if l_val < u_val - tol:
-        return True
-    if abs(l_val - u_val) <= tol:
-        return str(lb["operator"]) == ">=" and str(ub["operator"]) == "<="
-    return False
-
-
-def _merge_metric_entries(
-    m_key: str,
-    entries: list[dict[str, Any]],
-    *,
-    cid_label: str,
-    warnings: list[str],
-    alarms: list[str],
-) -> tuple[dict[str, Any], float | None, float | None, float | None]:
-    """Combine replicate point estimates and censored bounds for a single physical metric without losing information.
-
-    Rules:
-      1. Multiple finite point estimates -> geometric mean (preserving `replicates` and `range_nm`; warn if >=10x spread).
-      2. Point estimate + compatible bound (e.g. 10 nM + <50 nM, or 5000 nM + >50 nM) -> retain point estimate without conflict.
-      3. Point estimate + contradictory bound (e.g. 180 nM + <=50 nM) -> flag conflict and retain BOTH scalar observations.
-      4. Bounds only -> keep tightest upper/lower bounds and flag contradiction if lower bound exceeds upper bound.
-    """
-    points = [e for e in entries if e["censoring"] == "none"]
-    ubs = [e for e in entries if e["censoring"] == "upper_bound"]
-    lbs = [e for e in entries if e["censoring"] == "lower_bound"]
-
-    if points:
-        p_vals = [float(p["value_nm"]) for p in points]
-        if len(p_vals) == 1:
-            est_val = p_vals[0]
-            chosen = dict(points[0])
-        else:
-            est_val = _sig_float(math.exp(sum(math.log(v) for v in p_vals) / float(len(p_vals))))
-            val_min, val_max = min(p_vals), max(p_vals)
-            base_meas = {
-                "metric": m_key,
-                "metric_label": _METRIC_LABELS[m_key],
-                "value_nm": est_val,
-                "raw_value": f"gmean({', '.join(str(p['raw_value']) for p in points)})",
-                "source_unit": "nM",
-                "censored": False,
-                "censoring": "none",
-                "operator": "=",
-                "sort_key": [0, est_val, 0],
-                "aggregation": "geometric_mean",
-                "replicates": p_vals,
-                "replicate_count": len(p_vals),
-                "range_nm": [val_min, val_max],
-            }
-            col_c, lbl_c, scale_c, style_c = _affinity_style_and_color(base_meas)
-            chosen = {
-                **base_meas,
-                "label": lbl_c,
-                "color": col_c,
-                "color_scale": scale_c,
-                "style": style_c,
-            }
-            if val_max / max(val_min, 1e-300) >= 10.0:
-                warnings.append(
-                    f"Large (>=10-fold) {m_key.upper()} replicate spread across merged rows for construct '{cid_label}' "
-                    f"(range {val_min}–{val_max} nM; geometric mean {lbl_c})."
-                )
-                spread_tag = f"WETLAB:REPLICATE_SPREAD({m_key.upper()})"
-                if spread_tag not in alarms:
-                    alarms.append(spread_tag)
-
-        ub_val = min(float(b["value_nm"]) for b in ubs) if ubs else None
-        lb_val = max(float(b["value_nm"]) for b in lbs) if lbs else None
-        conflicting = [b for b in (*ubs, *lbs) if not _point_compatible_with_bound(est_val, b)]
-        if conflicting:
-            chosen["conflict"] = True
-            chosen["conflicting_bounds"] = conflicting
-            warnings.append(
-                f"Contradictory {m_key.upper()} observations across merged rows for construct '{cid_label}': "
-                f"point estimate {chosen['label']} conflicts with {', '.join(str(b['label']) for b in conflicting)}; "
-                "both point estimate and censored bound scalars retained."
+    for bound_type, op, sort_prefix, sort_tie in (
+        ("upper_bound", "<", 0, -1),
+        ("lower_bound", ">", 1, 1),
+    ):
+        b_val = rec.get(f"{m_key}_nm_{bound_type}")
+        if b_val is None:
+            continue
+        bf = float(b_val)
+        if any(bt == bound_type and abs(bv - bf) <= 1e-12 * max(abs(bf), 1.0) for bt, bv in seen_bounds):
+            continue
+        seen_bounds.add((bound_type, bf))
+        out.append(
+            _style_affinity_entry(
+                {
+                    "metric": m_key,
+                    "metric_label": _METRIC_LABELS[m_key],
+                    "value_nm": bf,
+                    "raw_value": f"{op}{bf}",
+                    "source_unit": "nM",
+                    "censored": True,
+                    "censoring": bound_type,
+                    "operator": op,
+                    "sort_key": [sort_prefix, bf, sort_tie],
+                }
             )
-            conflict_tag = f"WETLAB:BOUND_CONFLICT({m_key.upper()})"
-            if conflict_tag not in alarms:
-                alarms.append(conflict_tag)
-        return chosen, est_val, ub_val, lb_val
-
-    tightest_ub = min(ubs, key=lambda b: (float(b["value_nm"]), 0 if b["operator"] == "<" else 1)) if ubs else None
-    tightest_lb = max(lbs, key=lambda b: (float(b["value_nm"]), 1 if b["operator"] == ">" else 0)) if lbs else None
-    ub_val = float(tightest_ub["value_nm"]) if tightest_ub else None
-    lb_val = float(tightest_lb["value_nm"]) if tightest_lb else None
-
-    if tightest_lb is not None and tightest_ub is not None:
-        chosen = dict(tightest_lb)
-        if _bounds_compatible(tightest_lb, tightest_ub):
-            chosen["interval_nm"] = [lb_val, ub_val]
-        else:
-            chosen["conflict"] = True
-            chosen["conflicting_bounds"] = [tightest_ub]
-            warnings.append(
-                f"Contradictory {m_key.upper()} bounds across merged rows for construct '{cid_label}': "
-                f"{tightest_lb['label']} conflicts with {tightest_ub['label']}; both bounds retained."
-            )
-            conflict_tag = f"WETLAB:BOUND_CONFLICT({m_key.upper()})"
-            if conflict_tag not in alarms:
-                alarms.append(conflict_tag)
-        return chosen, None, ub_val, lb_val
-
-    single = tightest_ub if tightest_ub is not None else tightest_lb
-    assert single is not None
-    return dict(single), None, ub_val, lb_val
+        )
+    return out
 
 
 def _merge_construct_records(recs: list[dict[str, Any]]) -> dict[str, Any]:
     """Merge multiple assay rows (e.g. cross-plate SPR + cell assay) for the same construct_id safely.
 
     Never lets a later row silently drop an earlier row's metrics or wash out FAIL/UNRECOGNIZED to PASS:
-      - QC precedence: FAIL > UNRECOGNIZED > WARN > PASS > UNMEASURED (with explicit conflict warning)
-      - Non-conflicting metrics (e.g. Kd from Plate 1 + EC50 from Plate 2) are all preserved
+      - Explicit QC precedence: FAIL > UNRECOGNIZED > WARN > PASS (conflict flagged only across explicit QC rows)
+      - When no row carries explicit non-UNMEASURED QC, QC is freshly inferred from the MERGED metrics + conflict flags
+        (so compatible rows like 5000 + >50 or 10 + <100 never emit false QC:MERGED_ROW_CONFLICT warnings!)
       - Same-metric point replicates aggregate via geometric mean; compatible bounds defer to point estimates;
-        contradictory bounds flag conflict and preserve both scalars and `source_records`.
+        contradictory bounds flag conflict, prevent inferred PASS, and preserve both scalars and `source_records`.
     """
     if len(recs) == 1:
         return recs[0]
@@ -866,32 +925,19 @@ def _merge_construct_records(recs: list[dict[str, Any]]) -> dict[str, Any]:
             if w not in warnings:
                 warnings.append(w)
         for a in r.get("qc_alarms") or []:
+            # Drop stale single-row INFERRED_QC:* alarms; they will be recomputed from merged metrics if needed
+            if str(a).startswith("INFERRED_QC:"):
+                continue
             if a not in alarms:
                 alarms.append(a)
 
-    # 1. Strictest QC precedence
-    strictest_rec = max(recs, key=lambda r: _QC_SEVERITY.get(str(r.get("qc_status") or "UNMEASURED"), -1))
-    qc = str(strictest_rec.get("qc_status") or "UNMEASURED")
-    qc_raw = strictest_rec.get("qc_status_raw")
-    qc_source = str(strictest_rec.get("qc_status_source") or "unmeasured")
-    non_unm_qcs = [str(r.get("qc_status") or "UNMEASURED") for r in recs if r.get("qc_status") != "UNMEASURED"]
-    if len(set(non_unm_qcs)) > 1:
-        warnings.append(
-            f"Merged {len(recs)} rows for construct '{cid_label}' with conflicting QC statuses "
-            f"({', '.join(non_unm_qcs)}); retained strictest '{qc}'."
-        )
-        if "QC:MERGED_ROW_CONFLICT" not in alarms:
-            alarms.append("QC:MERGED_ROW_CONFLICT")
-
-    # 2. Merge affinity metrics independently per physical quantity
+    # 1. Merge affinity metrics independently per physical quantity (preserving auxiliary single-row bounds!)
     merged_affinity_metrics: dict[str, dict[str, Any]] = {}
     metric_scalars: dict[str, float | None] = {}
     for m_key in _METRIC_PRIORITY:
         entries: list[dict[str, Any]] = []
         for r in recs:
-            am = (r.get("affinity_metrics") or {}).get(m_key)
-            if am is not None:
-                entries.append(am)
+            entries.extend(_collect_row_metric_entries(r, m_key))
         if not entries:
             metric_scalars[f"{m_key}_nm"] = None
             metric_scalars[f"{m_key}_nm_upper_bound"] = None
@@ -916,14 +962,14 @@ def _merge_construct_records(recs: list[dict[str, Any]]) -> dict[str, Any]:
             primary_affinity = merged_affinity_metrics[m_key]
             break
 
-    # 3. Merge biophysical scalars conservatively (lower Tm / Monomer / Expression is worse)
+    # 2. Merge biophysical scalars conservatively (lower Tm / Monomer / Expression is worse)
     def _merge_min_scalar(field: str, label_name: str) -> float | None:
         vals = [float(r[field]) for r in recs if r.get(field) is not None]
         if not vals:
             return None
         if len(set(vals)) > 1:
             warnings.append(
-                f"Conflicting {label_name} values across merged rows for construct '{cid or first.get('well')}'; "
+                f"Conflicting {label_name} values across merged rows for construct '{cid_label}'; "
                 f"retained conservative minimum ({min(vals)})."
             )
         return min(vals)
@@ -931,6 +977,43 @@ def _merge_construct_records(recs: list[dict[str, Any]]) -> dict[str, Any]:
     tm = _merge_min_scalar("tm_c", "Tm")
     mono = _merge_min_scalar("monomer_pct", "Monomer%")
     expr = _merge_min_scalar("expression_mg_l", "Expression")
+
+    # 3. Resolve QC: explicit QC rows take strict precedence; otherwise re-infer uniformly from merged metrics
+    explicit_recs = [
+        r for r in recs if r.get("qc_status_source") in ("explicit", "unrecognized_explicit")
+    ]
+    explicit_non_unm = [r for r in explicit_recs if r.get("qc_status") != "UNMEASURED"]
+
+    if explicit_non_unm:
+        strictest_rec = max(
+            explicit_non_unm,
+            key=lambda r: _QC_SEVERITY.get(str(r.get("qc_status") or "UNMEASURED"), -1),
+        )
+        qc = str(strictest_rec.get("qc_status") or "UNMEASURED")
+        qc_raw = strictest_rec.get("qc_status_raw")
+        qc_source = str(strictest_rec.get("qc_status_source") or "explicit")
+        exp_statuses = [str(r.get("qc_status") or "UNMEASURED") for r in explicit_non_unm]
+        if len(set(exp_statuses)) > 1:
+            warnings.append(
+                f"Merged {len(recs)} rows for construct '{cid_label}' with conflicting explicit QC statuses "
+                f"({', '.join(exp_statuses)}); retained strictest '{qc}'."
+            )
+            if "QC:MERGED_ROW_CONFLICT" not in alarms:
+                alarms.append("QC:MERGED_ROW_CONFLICT")
+    elif explicit_recs and not any(r.get("qc_status_source") == "inferred_from_metrics" for r in recs):
+        qc = "UNMEASURED"
+        qc_raw = explicit_recs[0].get("qc_status_raw")
+        qc_source = "explicit"
+    else:
+        qc_raw = None
+        qc, qc_source, inf_alarms = _infer_qc_from_metrics(
+            tm=tm,
+            mono=mono,
+            affinity_metrics=merged_affinity_metrics,
+        )
+        for a in inf_alarms:
+            if a not in alarms:
+                alarms.append(a)
 
     aff_col, aff_lbl, _, aff_style = _affinity_style_and_color(primary_affinity)
     tm_col, tm_lbl = _tm_color(tm)

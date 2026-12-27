@@ -669,3 +669,94 @@ def test_reviewer_6_femtomolar_unit_and_msa_x_entropy_identity_consistency():
     assert res_x["shannon_entropy"][4] == pytest.approx(1.0)
     assert res_x["sequences"][1]["identity_pct"] == pytest.approx(50.0)
     assert res_x["mean_identity_to_master_pct"] == pytest.approx(50.0)
+
+
+# ==============================================================================
+# CARBON 5e1dd49 FOLLOW-UP: MERGED-QC RE-INFERENCE & SINGLE-ROW BOUND CONSISTENCY
+# ==============================================================================
+
+
+def test_carbon_followup_1_no_explicit_qc_reinfers_from_merged_metrics_and_conflicts():
+    # Without explicit overall_qc:
+    #   N1: 5000 + >50 (compatible) -> FAIL, NO QC:MERGED_ROW_CONFLICT warning
+    #   N3: 10 + <100 (compatible; point 10 resolves <100 uncertainty) -> PASS, NO warnings
+    #   N4: 40 + 55 (replicates; gmean=46.90 <= 50) -> PASS, NO warnings
+    #   N5: 10 + <=5 (contradictory!) -> WARN (NEVER green PASS!), BOUND_CONFLICT alarm
+    #   N6: cross-plate tm_c=72 + kd_nm=5000 (both no QC) -> FAIL, NO QC:MERGED_ROW_CONFLICT warning
+    csv_no_qc = "\n".join(
+        [
+            "plate,construct_id,kd_nm,tm_c",
+            "P1,N1,5000,",
+            "P2,N1,>50,",
+            "P1,N3,10,",
+            "P2,N3,<100,",
+            "P1,N4,40,",
+            "P2,N4,55,",
+            "P1,N5,10,",
+            "P2,N5,<=5,",
+            "P1,N6,,72.0",
+            "P2,N6,5000,",
+        ]
+    )
+    by_id = map_wetlab_to_sequences(
+        parse_wetlab_assay_data(csv_no_qc), ["N1", "N3", "N4", "N5", "N6"]
+    )["by_sequence_id"]
+
+    assert by_id["N1"]["qc_status"] == "FAIL"
+    assert by_id["N1"]["qc_status_source"] == "inferred_from_metrics"
+    assert by_id["N1"]["warnings"] == []
+    assert "QC:MERGED_ROW_CONFLICT" not in by_id["N1"]["qc_alarms"]
+
+    assert by_id["N3"]["qc_status"] == "PASS"
+    assert by_id["N3"]["qc_status_source"] == "inferred_from_metrics"
+    assert by_id["N3"]["warnings"] == []
+    assert "INFERRED_QC:CENSORED_UNCERTAIN_KD" not in by_id["N3"]["qc_alarms"]
+
+    assert by_id["N4"]["qc_status"] == "PASS"
+    assert by_id["N4"]["kd_nm"] == pytest.approx(math.sqrt(40.0 * 55.0), rel=1e-4)
+    assert by_id["N4"]["warnings"] == []
+
+    assert by_id["N5"]["qc_status"] == "WARN"  # Contradictory 10 + <=5 must NEVER infer PASS
+    assert by_id["N5"]["kd_nm"] == pytest.approx(10.0)
+    assert by_id["N5"]["kd_nm_upper_bound"] == pytest.approx(5.0)
+    assert any("BOUND_CONFLICT" in a for a in by_id["N5"]["qc_alarms"])
+
+    assert by_id["N6"]["qc_status"] == "FAIL"
+    assert by_id["N6"]["warnings"] == []
+    assert "QC:MERGED_ROW_CONFLICT" not in by_id["N6"]["qc_alarms"]
+
+
+def test_carbon_followup_2_single_row_bound_conflicts_and_cross_row_bound_preservation():
+    # 1. Single row with contradictory point + upper_bound (180 + ub=50) must flag conflict & keep both scalars
+    r1 = parse_wetlab_assay_data(
+        "construct_id,kd_nm,kd_nm_upper_bound,overall_qc\nC1,180,50,WARN\n"
+    )["records"][0]
+    assert r1["kd_nm"] == pytest.approx(180.0)
+    assert r1["kd_nm_upper_bound"] == pytest.approx(50.0)
+    assert r1["affinity_metrics"]["kd"]["conflict"] is True
+    assert any("conflict" in w.lower() for w in r1["warnings"])
+    assert any("BOUND_CONFLICT" in a for a in r1["qc_alarms"])
+
+    # 2. Single row with contradictory lower_bound + upper_bound (lb=200 + ub=50, no QC) must NOT infer PASS!
+    r2 = parse_wetlab_assay_data(
+        "construct_id,kd_nm_lower_bound,kd_nm_upper_bound\nC2,200,50\n"
+    )["records"][0]
+    assert r2["kd_nm_lower_bound"] == pytest.approx(200.0)
+    assert r2["kd_nm_upper_bound"] == pytest.approx(50.0)
+    assert r2["affinity_metrics"]["kd"]["conflict"] is True
+    assert r2["qc_status"] != "PASS"
+    assert any("BOUND_CONFLICT" in a for a in r2["qc_alarms"])
+
+    # 3. Cross-row merge must preserve auxiliary upper_bound attached to a single-row point measurement
+    csv_aux = "\n".join(
+        [
+            "plate,construct_id,kd_nm,kd_nm_upper_bound,ec50_nm,overall_qc",
+            "P_SPR,C3,10,50,,PASS",
+            "P_Cell,C3,,,12.4,PASS",
+        ]
+    )
+    rec3 = map_wetlab_to_sequences(parse_wetlab_assay_data(csv_aux), ["C3"])["by_sequence_id"]["C3"]
+    assert rec3["kd_nm"] == pytest.approx(10.0)
+    assert rec3["kd_nm_upper_bound"] == pytest.approx(50.0)
+    assert rec3["ec50_nm"] == pytest.approx(12.4)
+    assert rec3["warnings"] == []
