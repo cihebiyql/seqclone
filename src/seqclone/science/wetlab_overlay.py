@@ -486,7 +486,11 @@ def _merge_metric_entries(
         p_vals = [float(p["value_nm"]) for p in points]
         if len(p_vals) == 1:
             est_val = p_vals[0]
-            chosen = {k: v for k, v in points[0].items() if k not in ("conflict", "conflicting_bounds")}
+            chosen = {
+                k: v
+                for k, v in points[0].items()
+                if k not in ("conflict", "conflicting_bounds", "auxiliary_bounds")
+            }
         else:
             est_val = _sig_float(math.exp(sum(math.log(v) for v in p_vals) / float(len(p_vals))))
             val_min, val_max = min(p_vals), max(p_vals)
@@ -519,7 +523,13 @@ def _merge_metric_entries(
 
         ub_val = min(float(b["value_nm"]) for b in ubs) if ubs else None
         lb_val = max(float(b["value_nm"]) for b in lbs) if lbs else None
-        conflicting = [b for b in (*ubs, *lbs) if not _point_compatible_with_bound(est_val, b)]
+        aux_bounds = [
+            {k: v for k, v in b.items() if k not in ("conflict", "conflicting_bounds", "auxiliary_bounds")}
+            for b in (*ubs, *lbs)
+        ]
+        if aux_bounds:
+            chosen["auxiliary_bounds"] = aux_bounds
+        conflicting = [b for b in aux_bounds if not _point_compatible_with_bound(est_val, b)]
         if conflicting:
             chosen["conflict"] = True
             chosen["conflicting_bounds"] = conflicting
@@ -541,12 +551,20 @@ def _merge_metric_entries(
     lb_val = float(tightest_lb["value_nm"]) if tightest_lb else None
 
     if tightest_lb is not None and tightest_ub is not None:
-        chosen = {k: v for k, v in tightest_lb.items() if k not in ("conflict", "conflicting_bounds", "interval_nm")}
+        chosen = {
+            k: v
+            for k, v in tightest_lb.items()
+            if k not in ("conflict", "conflicting_bounds", "auxiliary_bounds", "interval_nm")
+        }
+        clean_ub = {
+            k: v for k, v in tightest_ub.items() if k not in ("conflict", "conflicting_bounds", "auxiliary_bounds")
+        }
+        chosen["auxiliary_bounds"] = [clean_ub]
         if _bounds_compatible(tightest_lb, tightest_ub):
             chosen["interval_nm"] = [lb_val, ub_val]
         else:
             chosen["conflict"] = True
-            chosen["conflicting_bounds"] = [tightest_ub]
+            chosen["conflicting_bounds"] = [clean_ub]
             msg = (
                 f"Contradictory {m_key.upper()} bounds for construct '{cid_label}': "
                 f"{tightest_lb['label']} conflicts with {tightest_ub['label']}; both bounds retained."
@@ -560,7 +578,12 @@ def _merge_metric_entries(
 
     single = tightest_ub if tightest_ub is not None else tightest_lb
     assert single is not None
-    return {k: v for k, v in single.items() if k not in ("conflict", "conflicting_bounds")}, None, ub_val, lb_val
+    return (
+        {k: v for k, v in single.items() if k not in ("conflict", "conflicting_bounds", "auxiliary_bounds")},
+        None,
+        ub_val,
+        lb_val,
+    )
 
 
 def _enrich_record(
@@ -859,7 +882,7 @@ def parse_wetlab_assay_data(text: str) -> dict[str, Any]:
 
 
 def _collect_row_metric_entries(rec: dict[str, Any], m_key: str) -> list[dict[str, Any]]:
-    """Collect primary metric entry plus any auxiliary upper/lower bound scalars attached to a single row."""
+    """Collect primary metric entry plus any auxiliary upper/lower bounds preserving exact operators (<= vs <, >= vs >)."""
     out: list[dict[str, Any]] = []
     am = (rec.get("affinity_metrics") or {}).get(m_key)
     seen_bounds: set[tuple[str, float]] = set()
@@ -867,11 +890,11 @@ def _collect_row_metric_entries(rec: dict[str, Any], m_key: str) -> list[dict[st
         out.append(am)
         if am.get("censoring") in ("upper_bound", "lower_bound"):
             seen_bounds.add((str(am["censoring"]), float(am["value_nm"])))
-        for cb in am.get("conflicting_bounds") or []:
-            sig = (str(cb["censoring"]), float(cb["value_nm"]))
+        for aux in (*(am.get("auxiliary_bounds") or []), *(am.get("conflicting_bounds") or [])):
+            sig = (str(aux["censoring"]), float(aux["value_nm"]))
             if sig not in seen_bounds:
                 seen_bounds.add(sig)
-                out.append(cb)
+                out.append(aux)
 
     for bound_type, op, sort_prefix, sort_tie in (
         ("upper_bound", "<", 0, -1),
@@ -978,11 +1001,17 @@ def _merge_construct_records(recs: list[dict[str, Any]]) -> dict[str, Any]:
     mono = _merge_min_scalar("monomer_pct", "Monomer%")
     expr = _merge_min_scalar("expression_mg_l", "Expression")
 
-    # 3. Resolve QC: explicit QC rows take strict precedence; otherwise re-infer uniformly from merged metrics
+    # 3. Resolve QC:
+    #    - Explicit non-UNMEASURED rows take strict precedence across explicit rows;
+    #    - In mixed merges (e.g. SEC plate explicit PASS + Biacore plate with NO QC & kd_nm=5000),
+    #      also infer conservatively on un-waived metrics from un-QC'd rows & any cross-row metric conflicts,
+    #      retaining the stricter status so an un-QC'd FAIL plate is NEVER washed out to green PASS!
+    #    - When no row carries explicit non-UNMEASURED QC, re-infer uniformly from all merged metrics.
     explicit_recs = [
         r for r in recs if r.get("qc_status_source") in ("explicit", "unrecognized_explicit")
     ]
     explicit_non_unm = [r for r in explicit_recs if r.get("qc_status") != "UNMEASURED"]
+    inferred_only = [r for r in recs if r.get("qc_status_source") == "inferred_from_metrics"]
 
     if explicit_non_unm:
         strictest_rec = max(
@@ -1000,7 +1029,34 @@ def _merge_construct_records(recs: list[dict[str, Any]]) -> dict[str, Any]:
             )
             if "QC:MERGED_ROW_CONFLICT" not in alarms:
                 alarms.append("QC:MERGED_ROW_CONFLICT")
-    elif explicit_recs and not any(r.get("qc_status_source") == "inferred_from_metrics" for r in recs):
+
+        unqcd_tm = min((float(r["tm_c"]) for r in inferred_only if r.get("tm_c") is not None), default=None)
+        unqcd_mono = min(
+            (float(r["monomer_pct"]) for r in inferred_only if r.get("monomer_pct") is not None), default=None
+        )
+        unqcd_aff: dict[str, dict[str, Any]] = {}
+        for m_key, m_info in merged_affinity_metrics.items():
+            if m_info.get("conflict") or any(
+                m_key in (r.get("affinity_metrics") or {})
+                or r.get(f"{m_key}_nm_upper_bound") is not None
+                or r.get(f"{m_key}_nm_lower_bound") is not None
+                for r in inferred_only
+            ):
+                unqcd_aff[m_key] = m_info
+        if unqcd_tm is not None or unqcd_mono is not None or unqcd_aff:
+            unqcd_qc, _, unqcd_alarms = _infer_qc_from_metrics(
+                tm=unqcd_tm,
+                mono=unqcd_mono,
+                affinity_metrics=unqcd_aff,
+            )
+            if _QC_SEVERITY.get(unqcd_qc, -1) > _QC_SEVERITY.get(qc, -1):
+                qc = unqcd_qc
+                qc_raw = None
+                qc_source = "inferred_from_metrics"
+                for a in unqcd_alarms:
+                    if a not in alarms:
+                        alarms.append(a)
+    elif explicit_recs and not inferred_only:
         qc = "UNMEASURED"
         qc_raw = explicit_recs[0].get("qc_status_raw")
         qc_source = "explicit"

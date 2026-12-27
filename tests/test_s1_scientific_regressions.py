@@ -760,3 +760,62 @@ def test_carbon_followup_2_single_row_bound_conflicts_and_cross_row_bound_preser
     assert rec3["kd_nm_upper_bound"] == pytest.approx(50.0)
     assert rec3["ec50_nm"] == pytest.approx(12.4)
     assert rec3["warnings"] == []
+
+
+# ==============================================================================
+# CARBON 37e55ca FOLLOW-UP: MIXED EXPLICIT/INFERRED MERGE & BOUND OPERATOR PRESERVATION
+# ==============================================================================
+
+
+def test_carbon_37e55ca_1_mixed_explicit_and_unqcd_plates_never_wash_out_unwaived_fail():
+    # 1. Plate 1 SEC explicit PASS (mono=98) + Plate 2 Biacore raw kd_nm=5000 (no QC) -> MUST be FAIL, NOT green PASS!
+    csv_mixed = "\n".join(
+        [
+            "plate,construct_id,monomer_pct,kd_nm,overall_qc",
+            "P_SEC,M1,98.0,,PASS",
+            "P_SPR,M1,,5000,",
+        ]
+    )
+    rec = map_wetlab_to_sequences(parse_wetlab_assay_data(csv_mixed), ["M1"])["by_sequence_id"]["M1"]
+    assert rec["kd_nm"] == pytest.approx(5000.0)
+    assert rec["monomer_pct"] == pytest.approx(98.0)
+    assert rec["qc_status"] == "FAIL"
+    assert rec["colors"]["qc"] == "#C21E43"
+    assert any("WEAK_KD" in a for a in rec["qc_alarms"])
+
+    # 2. Three-plate probe: SPR PASS + Cell NON-BINDER + SEC mono=78 & kd=>500 with overall_qc=NA -> FAIL wins!
+    csv_3p = "\n".join(
+        [
+            "plate,construct_id,kd_nm,ec50_nm,monomer_pct,overall_qc",
+            "SPR_P1,M3,2.0,,,PASS",
+            "Cell_P2,M3,,>1000,,NON-BINDER",
+            "SEC_P3,M3,>500,,78.0,NA",
+        ]
+    )
+    rec3 = map_wetlab_to_sequences(parse_wetlab_assay_data(csv_3p), ["M3"])["by_sequence_id"]["M3"]
+    assert rec3["qc_status"] == "FAIL"
+    assert any("LOW_MONOMER" in a for a in rec3["qc_alarms"])
+
+    # 3. Same-row explicit human waiver (kd_nm=5000, overall_qc=PASS) is still honored (never silently overridden)
+    rec_waived = parse_wetlab_assay_data("construct_id,kd_nm,overall_qc\nW1,5000,PASS\n")["records"][0]
+    assert rec_waived["qc_status"] == "PASS"
+    assert rec_waived["qc_status_source"] == "explicit"
+
+
+def test_carbon_37e55ca_2_inclusive_bound_operators_preserved_across_plate_merge():
+    # Single row with compatible inclusive bounds (kd=10 + ub=<=10, and kd=10 + lb=>=10) merged with another plate
+    csv_eq = "\n".join(
+        [
+            "plate,construct_id,kd_nm,kd_nm_upper_bound,kd_nm_lower_bound,ec50_nm,overall_qc",
+            "P_SPR,M2,10,<=10,>=10,,PASS",
+            "P_Cell,M2,,,,5.0,PASS",
+        ]
+    )
+    rec = map_wetlab_to_sequences(parse_wetlab_assay_data(csv_eq), ["M2"])["by_sequence_id"]["M2"]
+    assert rec["kd_nm"] == pytest.approx(10.0)
+    assert rec["kd_nm_upper_bound"] == pytest.approx(10.0)
+    assert rec["kd_nm_lower_bound"] == pytest.approx(10.0)
+    assert rec["ec50_nm"] == pytest.approx(5.0)
+    assert rec["affinity_metrics"]["kd"].get("conflict") is not True
+    assert rec["warnings"] == []
+    assert not any("BOUND_CONFLICT" in a for a in rec["qc_alarms"])
