@@ -1,0 +1,9 @@
+# SeqClone local-first Web Studio robots policy.
+# Full MSA, antibody, cloning, Sanger QC, and MCP compute runs locally on 127.0.0.1.
+# Static project showcase: https://cihebiyql.github.io/seqclone/
+
+User-agent: *
+Allow: /
+Disallow: /api/
+
+Sitemap: https://cihebiyql.github.io/seqclone/sitemap.xml

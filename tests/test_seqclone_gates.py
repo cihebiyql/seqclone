@@ -169,9 +169,9 @@ def test_gate1_clinical_antibodies_exact_chain_type_and_verbatim_cdrs():
         assert r["chain_type"] == "VH", f"{name_g} misclassified as {r['chain_type']}"
         assert {c["name"]: c["sequence"] for c in r["cdrs"]}["CDR1"] == exp_cdr1_imgt, f"{name_g} CDR1 wrong"
 
-    # Chothia H2 check on Trastuzumab VH: canonical 5-aa YPTNG
+    # Chothia H2 check on Trastuzumab VH: canonical 6-aa Kabat 52-56 (52=Y, 52A=P, 53=T, 54=N, 55=G, 56=Y -> YPTNGY)
     t_vh_chothia = eng.number_antibody(TRASTUZUMAB_VH, scheme="chothia")
-    assert {c["name"]: c["sequence"] for c in t_vh_chothia["cdrs"]}["CDR2"] == "YPTNG"
+    assert {c["name"]: c["sequence"] for c in t_vh_chothia["cdrs"]}["CDR2"] == "YPTNGY"
 
 
 def test_gate1_wetlab_cloning_pfuse_fc_inframe_overhang_anchored_gg_and_strict_orf():

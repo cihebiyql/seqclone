@@ -26,7 +26,18 @@ for _gi, _grp in enumerate(SIMILARITY_GROUPS):
     for _aa in _grp:
         AA_TO_GROUP[_aa] = _gi
 
-GAP_CHARS = {"-", ".", " "}
+GAP_CHARS = {"-", "."}
+STANDARD_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")
+STANDARD_AA_CODES = frozenset(ord(aa) for aa in STANDARD_AA)
+_STD_AA_LUT = np.zeros(256, dtype=bool)
+for _aa_code in STANDARD_AA_CODES:
+    _STD_AA_LUT[_aa_code] = True
+_SS_ALLOWED = set("HETCGIBS-.")
+
+
+def _clean_seq_chunk(chunk: str) -> str:
+    """Remove all embedded whitespace inside sequence lines so spaces are never counted as residues."""
+    return "".join(chunk.split())
 
 
 def parse_msa_text(text: str, fmt: str = "auto") -> dict[str, Any]:
@@ -46,9 +57,7 @@ def parse_msa_text(text: str, fmt: str = "auto") -> dict[str, Any]:
             detected = "clustal"
             detection_reason = "clustal_header"
         elif first.startswith(">"):
-            # Structural A3M detection (never conflate soft-masked lowercase FASTA with A3M!):
-            # True A3M has: (a) an all-uppercase query (record 0), (b) lowercase insertion chars in >=1 record,
-            # (c) unequal raw sequence lengths that become EQUAL after stripping lowercase insertions!
+            # Structural A3M detection (never conflate soft-masked lowercase FASTA with A3M!)
             raw_recs: list[str] = []
             buf_r: list[str] = []
             for ln in raw.splitlines():
@@ -60,7 +69,7 @@ def parse_msa_text(text: str, fmt: str = "auto") -> dict[str, Any]:
                         raw_recs.append("".join(buf_r))
                         buf_r = []
                 else:
-                    buf_r.append(s)
+                    buf_r.append(_clean_seq_chunk(s))
             if buf_r:
                 raw_recs.append("".join(buf_r))
 
@@ -76,7 +85,6 @@ def parse_msa_text(text: str, fmt: str = "auto") -> dict[str, Any]:
                     detected = "a3m"
                     detection_reason = "structural_a3m_lowercase_insertions"
                 elif len(raw_lens) == 1:
-                    # Equal raw lengths with lowercase characters = standard soft-masked aligned FASTA!
                     detected = "fasta"
                     detection_reason = "soft_masked_equal_length_fasta"
                 else:
@@ -99,13 +107,14 @@ def parse_msa_text(text: str, fmt: str = "auto") -> dict[str, Any]:
             if s.startswith(">"):
                 if cur_id is not None:
                     records.append((cur_id, "".join(buf)))
-                cur_id = s[1:].strip().split()[0] or f"seq_{len(records) + 1}"
+                tokens = s[1:].strip().split()
+                cur_id = tokens[0] if tokens else f"seq_{len(records) + 1}"
                 buf = []
             else:
+                chunk = _clean_seq_chunk(s)
                 if detected == "a3m":
-                    # Strip lowercase insertions in A3M to project onto master alignment columns
-                    s = "".join(ch for ch in s if not ("a" <= ch <= "z"))
-                buf.append(s.upper())
+                    chunk = "".join(ch for ch in chunk if not ("a" <= ch <= "z"))
+                buf.append(chunk.upper())
         if cur_id is not None:
             records.append((cur_id, "".join(buf)))
     elif detected == "stockholm":
@@ -143,17 +152,103 @@ def parse_msa_text(text: str, fmt: str = "auto") -> dict[str, Any]:
     if not records:
         raise ValueError("No sequences parsed from MSA input.")
 
-    max_len = max(len(seq) for _, seq in records)
+    for sid, seq in records:
+        if not seq.isascii():
+            bad_chars = sorted({ch for ch in seq if ord(ch) >= 128})
+            raise ValueError(
+                f"MSA sequence '{sid}' contains unsupported non-ASCII character(s) {bad_chars}. "
+                "Only standard ASCII sequence characters and gap symbols ('-', '.') are allowed."
+            )
+
+    lengths = [len(seq) for _, seq in records]
+    max_len = max(lengths)
     if max_len == 0:
         raise ValueError("Parsed alignment has 0 columns (check if all characters were stripped in A3M mode).")
+
+    padded_rows = sum(1 for ln in lengths if ln < max_len)
     aligned = [{"id": sid, "sequence": seq.ljust(max_len, "-")} for sid, seq in records]
     return {
         "format": detected,
         "format_detection": {"detected": detected, "reason": detection_reason},
         "num_sequences": len(aligned),
         "alignment_length": max_len,
+        "padded_rows": padded_rows,
         "records": aligned,
     }
+
+
+def _validate_numeric_track(
+    name: str,
+    values: list[float] | None,
+    aln_len: int,
+    lo: float,
+    hi: float,
+) -> list[float]:
+    if not values:
+        return []
+    if len(values) != aln_len:
+        raise ValueError(
+            f"Track '{name}' length ({len(values)}) does not match alignment length ({aln_len})."
+        )
+    out: list[float] = []
+    for idx, v in enumerate(values):
+        fv = float(v)
+        if not math.isfinite(fv) or fv < lo or fv > hi:
+            raise ValueError(f"Track '{name}' value {v!r} at index {idx} outside [{lo}, {hi}].")
+        out.append(round(fv, 3))
+    return out
+
+
+def _align_secondary_structure(
+    secondary_structure: str | None,
+    master_seq_pos: list[int | None],
+    aln_len: int,
+) -> tuple[str, str]:
+    """Validate and map secondary structure onto alignment columns without silent padding or truncation.
+
+    Accepts either:
+      1. Ungapped master-sequence length (mapped via `master_seq_pos`, inserting '-' at master gaps), or
+      2. Full alignment length with gap placeholders ('-'/'.') at every master-sequence gap column.
+    """
+    ss_raw = _clean_seq_chunk(secondary_structure or "").upper()
+    if not ss_raw:
+        return "", "none"
+
+    bad_ss = sorted({c for c in ss_raw if c not in _SS_ALLOWED})
+    if bad_ss:
+        raise ValueError(
+            f"Secondary structure track contains invalid symbol(s) {bad_ss}. Allowed: H, E, T, C, G, I, B, S, -."
+        )
+
+    # Normalize DSSP 8-state letter codes to 4-state ESPript while preserving '-' / '.' gap markers
+    ss_dssp = ss_raw.translate(str.maketrans("GIBS", "HHEC"))
+    master_ungapped_len = sum(1 for p in master_seq_pos if p is not None)
+
+    if len(ss_dssp) == master_ungapped_len:
+        ss_res = ss_dssp.replace("-", "C").replace(".", "C")
+        aligned = ["-" if mp is None else ss_res[mp - 1] for mp in master_seq_pos]
+        return "".join(aligned), "user_supplied"
+
+    if len(ss_dssp) == aln_len:
+        non_gap_on_master_gap = [
+            ci + 1 for ci, mp in enumerate(master_seq_pos) if mp is None and ss_dssp[ci] not in GAP_CHARS
+        ]
+        if non_gap_on_master_gap:
+            raise ValueError(
+                f"Alignment-length secondary structure track ({aln_len} cols) assigns non-gap structure symbol(s) "
+                f"at master-sequence gap column(s) {non_gap_on_master_gap[:5]}. "
+                f"Use '-' at master gap columns or provide an ungapped master-length track ({master_ungapped_len} aa)."
+            )
+        aligned = [
+            "-" if mp is None else ("C" if ss_dssp[ci] in GAP_CHARS else ss_dssp[ci])
+            for ci, mp in enumerate(master_seq_pos)
+        ]
+        return "".join(aligned), "user_supplied"
+
+    raise ValueError(
+        f"Secondary structure track length ({len(ss_dssp)}) does not match ungapped master sequence length "
+        f"({master_ungapped_len}) or alignment length ({aln_len})."
+    )
 
 
 def analyze_msa(
@@ -168,82 +263,16 @@ def analyze_msa(
     max_preview_sequences: int = 500,
 ) -> dict[str, Any]:
     """Vectorized MSA statistics supporting 10,000+ sequences in milliseconds."""
+    if not (0.0 < similarity_threshold <= 1.0):
+        raise ValueError(f"similarity_threshold must be in (0, 1], got {similarity_threshold}.")
+    if max_preview_sequences < 1:
+        raise ValueError(f"max_preview_sequences must be >= 1, got {max_preview_sequences}.")
+
     parsed = parse_msa_text(text, fmt=fmt)
     records = parsed["records"]
     n_seq = len(records)
     aln_len = parsed["alignment_length"]
 
-    # Convert to uint8 matrix (n_seq, aln_len) for fast NumPy vectorized column statistics
-    mat = np.frombuffer("".join(r["sequence"] for r in records).encode("ascii", errors="replace"), dtype=np.uint8).reshape(
-        n_seq, aln_len
-    )
-
-    consensus_chars: list[str] = []
-    conservation: list[float] = []
-    shannon_entropy: list[float] = []
-    gap_fraction: list[float] = []
-    espript_class: list[str] = []  # "strict" (white-on-red) | "similar" (red-in-frame) | "none"
-
-    gap_code = ord("-")
-    dot_code = ord(".")
-    group_lut = np.full(128, -1, dtype=np.int16)
-    for aa, gid in AA_TO_GROUP.items():
-        group_lut[ord(aa)] = gid
-
-    for col_i in range(aln_len):
-        col = mat[:, col_i]
-        is_gap = (col == gap_code) | (col == dot_code)
-        g_cnt = int(np.sum(is_gap))
-        g_frac = g_cnt / float(n_seq)
-        gap_fraction.append(round(g_frac, 3))
-        non_gap = col[~is_gap]
-        if len(non_gap) == 0:
-            consensus_chars.append("-")
-            conservation.append(0.0)
-            shannon_entropy.append(0.0)
-            espript_class.append("none")
-            continue
-
-        vals, counts = np.unique(non_gap, return_counts=True)
-        top_idx = int(np.argmax(counts))
-        top_char = chr(int(vals[top_idx]))
-        top_count = int(counts[top_idx])
-        top_freq = float(top_count) / float(n_seq)
-        top_nongap_freq = float(top_count) / float(len(non_gap))
-
-        # Normalized Shannon entropy clamped to [0, 1] even if ambiguous X/B/Z symbols appear
-        probs = counts.astype(float) / float(len(non_gap))
-        ent = min(1.0, float(-np.sum(probs * np.log2(probs))) / math.log2(20.0))
-        shannon_entropy.append(round(ent, 3))
-
-        safe_codes = np.minimum(non_gap, 127)
-        g_ids = group_lut[safe_codes]
-        valid_g = g_ids[g_ids >= 0]
-        if len(valid_g) > 0:
-            _, g_counts = np.unique(valid_g, return_counts=True)
-            grp_sim = float(np.max(g_counts)) / float(n_seq)
-        else:
-            grp_sim = top_freq
-
-        consensus_chars.append(top_char if top_freq >= 0.35 else top_char.lower())
-        conservation.append(round(top_freq, 3))
-
-        # Exact 100% strict conservation (`top_count == n_seq`, not `>= 0.999` which allows 10 mismatches in 10k seqs!)
-        if top_count == n_seq and g_cnt == 0:
-            espript_class.append("strict")
-        elif (grp_sim >= similarity_threshold and g_frac <= 0.25) or (top_nongap_freq >= 0.85 and g_frac <= 0.15):
-            espript_class.append("similar")
-        else:
-            espript_class.append("none")
-
-    # Reference sequence (row 0) identity vs every sequence (vectorized)
-    ref_row = mat[0]
-    ref_valid = (ref_row != gap_code) & (ref_row != dot_code)
-    ref_len = max(1, int(np.sum(ref_valid)))
-    matches = np.sum((mat == ref_row[None, :]) & ref_valid[None, :], axis=1)
-    identities = [round(100.0 * float(m) / float(ref_len), 1) for m in matches]
-
-    # Map alignment column -> 1-indexed residue number on master sequence (row 0)
     master_seq_pos: list[int | None] = []
     pos_cursor = 0
     for ch in records[0]["sequence"]:
@@ -253,26 +282,115 @@ def analyze_msa(
             pos_cursor += 1
             master_seq_pos.append(pos_cursor)
 
-    # Auto-detect antibody CDRs on master sequence if none provided
+    # Validate optional tracks strictly before heavy computation
+    ss_norm, ss_prov = _align_secondary_structure(secondary_structure, master_seq_pos, aln_len)
+
+    valid_plddt = _validate_numeric_track("plddt_track", plddt_track, aln_len, 0.0, 100.0)
+    valid_esmc = _validate_numeric_track("esmc_entropy_track", esmc_entropy_track, aln_len, 0.0, 1.0)
+    valid_mpnn = _validate_numeric_track("mpnn_recovery_track", mpnn_recovery_track, aln_len, 0.0, 1.0)
+
+    mat = np.frombuffer("".join(r["sequence"] for r in records).encode("ascii"), dtype=np.uint8).reshape(
+        n_seq, aln_len
+    )
+
+    gap_code = ord("-")
+    dot_code = ord(".")
+    is_gap_mat = (mat == gap_code) | (mat == dot_code)
+    gap_cnt_arr = np.sum(is_gap_mat, axis=0)
+    non_gap_cnt_arr = n_seq - gap_cnt_arr
+    gap_frac_arr = gap_cnt_arr.astype(np.float64) / float(n_seq)
+
+    # Fully vectorized ASCII symbol count matrix (only over present non-gap byte values <= 127)
+    present_codes = [int(c) for c in np.unique(mat) if int(c) not in (gap_code, dot_code) and int(c) < 128]
+    if present_codes:
+        sym_counts = np.vstack([(mat == code).sum(axis=0, dtype=np.int32) for code in present_codes])
+        top_row_idx = np.argmax(sym_counts, axis=0)
+        top_count_arr = sym_counts[top_row_idx, np.arange(aln_len)]
+        code_lut = np.array(present_codes, dtype=np.int32)
+        top_code_arr = code_lut[top_row_idx]
+
+        # Restrict Shannon entropy, ESPript strict/similar conservation & entropy proxy strictly to the 20 standard AAs
+        # (unknown 'X', ambiguous 'B'/'Z', digits, '?' and all-gap columns report max uncertainty 1.0, never 0.0!)
+        n_groups = len(SIMILARITY_GROUPS)
+        grp_counts = np.zeros((n_groups, aln_len), dtype=np.int32)
+        std_row_indices: list[int] = []
+        for row_i, code in enumerate(present_codes):
+            if code in STANDARD_AA_CODES:
+                std_row_indices.append(row_i)
+                gid = AA_TO_GROUP.get(chr(code))
+                if gid is not None:
+                    grp_counts[gid] += sym_counts[row_i]
+        std_grp_max_arr = np.max(grp_counts, axis=0).astype(np.float64) / float(n_seq)
+        if std_row_indices:
+            std_sym_counts = sym_counts[std_row_indices, :]
+            std_top_count_arr = np.max(std_sym_counts, axis=0)
+            std_cnt_arr = np.sum(std_sym_counts, axis=0, dtype=np.int32)
+            denom_std = np.maximum(1, std_cnt_arr).astype(np.float64)
+            std_probs = std_sym_counts.astype(np.float64) / denom_std[None, :]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                std_logp = np.where(std_probs > 0.0, np.log2(std_probs), 0.0)
+            std_ent_arr = np.minimum(1.0, -np.sum(std_probs * std_logp, axis=0) / math.log2(20.0))
+            std_ent_arr = np.where(std_cnt_arr > 0, std_ent_arr, 1.0)
+        else:
+            std_top_count_arr = np.zeros(aln_len, dtype=np.int32)
+            std_cnt_arr = np.zeros(aln_len, dtype=np.int32)
+            std_ent_arr = np.ones(aln_len, dtype=np.float64)
+    else:
+        top_count_arr = np.zeros(aln_len, dtype=np.int32)
+        top_code_arr = np.full(aln_len, gap_code, dtype=np.int32)
+        std_grp_max_arr = np.zeros(aln_len, dtype=np.float64)
+        std_top_count_arr = np.zeros(aln_len, dtype=np.int32)
+        std_cnt_arr = np.zeros(aln_len, dtype=np.int32)
+        std_ent_arr = np.ones(aln_len, dtype=np.float64)
+
+    top_freq_arr = top_count_arr.astype(np.float64) / float(n_seq)
+    std_top_freq_arr = std_top_count_arr.astype(np.float64) / float(n_seq)
+    std_frac_arr = std_cnt_arr.astype(np.float64) / float(n_seq)
+    msa_cons_proxy_arr = np.where(std_cnt_arr > 0, (1.0 - std_ent_arr) * std_frac_arr, 0.0)
+
+    consensus_chars: list[str] = []
+    conservation: list[float] = [round(float(v), 3) for v in np.where(non_gap_cnt_arr > 0, std_top_freq_arr, 0.0)]
+    shannon_entropy: list[float] = [round(float(v), 3) for v in std_ent_arr]
+    gap_fraction: list[float] = [round(float(v), 3) for v in gap_frac_arr]
+    espript_class: list[str] = []
+
+    for col_i in range(aln_len):
+        if int(non_gap_cnt_arr[col_i]) == 0:
+            consensus_chars.append("-")
+            espript_class.append("none")
+            continue
+        tc = chr(int(top_code_arr[col_i]))
+        tf = float(top_freq_arr[col_i])
+        gf = float(gap_frac_arr[col_i])
+        consensus_chars.append(tc if tf >= 0.35 else tc.lower())
+        if int(std_top_count_arr[col_i]) == n_seq and int(gap_cnt_arr[col_i]) == 0:
+            espript_class.append("strict")
+        elif float(std_grp_max_arr[col_i]) >= similarity_threshold and gf <= 0.25:
+            espript_class.append("similar")
+        else:
+            espript_class.append("none")
+
+    ref_row = mat[0]
+    ref_valid = (ref_row != gap_code) & (ref_row != dot_code)
+    ref_std = _STD_AA_LUT[ref_row]
+    ref_len = max(1, int(np.sum(ref_valid)))
+    # Exclude unknown/non-standard characters (e.g. X == X) from identity matches
+    matches = np.sum((mat == ref_row[None, :]) & ref_std[None, :], axis=1)
+    identities = [round(100.0 * float(m) / float(ref_len), 1) for m in matches]
+
     auto_cdrs = cdr_ranges
     if auto_cdrs is None:
         from seqclone.science.antibody import number_antibody_sequence
 
         master_ungapped = records[0]["sequence"].replace("-", "").replace(".", "")
-        ab = number_antibody_sequence(master_ungapped, scheme="imgt")
-        if ab["is_antibody"]:
-            auto_cdrs = ab["cdrs"]
-        else:
+        try:
+            ab = number_antibody_sequence(master_ungapped, scheme="imgt")
+            auto_cdrs = ab["cdrs"] if ab["is_antibody"] else []
+        except ValueError:
             auto_cdrs = []
 
-    # Synthesize transparent secondary-structure or PLM overlay tracks if provided
-    ss_norm = (secondary_structure or "").strip().upper()
-    if ss_norm and len(ss_norm) < aln_len:
-        ss_norm = ss_norm.ljust(aln_len, "C")
-
-    # Compute default MSA-entropy conservation proxy when no external ESMC track is supplied, with explicit provenance!
-    esmc_provenance = "user_esmc_track" if esmc_entropy_track else "msa_entropy_proxy"
-    effective_esmc = esmc_entropy_track if esmc_entropy_track else [round(1.0 - e, 3) for e in shannon_entropy]
+    esmc_provenance = "user_esmc_track" if valid_esmc else "msa_entropy_proxy"
+    effective_esmc = valid_esmc if valid_esmc else [round(float(v), 3) for v in msa_cons_proxy_arr]
 
     mean_id = round(float(np.mean(identities[1:])) if len(identities) > 1 else 100.0, 1)
     strict_cnt = sum(1 for c in espript_class if c == "strict")
@@ -280,8 +398,10 @@ def analyze_msa(
 
     return {
         "format": parsed["format"],
+        "padded_rows": parsed["padded_rows"],
         "num_sequences": n_seq,
         "alignment_length": aln_len,
+        "similarity_threshold": round(float(similarity_threshold), 4),
         "mean_identity_to_master_pct": mean_id,
         "strict_conserved_columns": strict_cnt,
         "similar_columns": similar_cnt,
@@ -292,16 +412,16 @@ def analyze_msa(
         "espript_class": espript_class,
         "master_seq_positions": master_seq_pos,
         "tracks_provenance": {
-            "secondary_structure": "user_supplied" if ss_norm else "none",
-            "plddt": "user_supplied" if plddt_track else "none",
+            "secondary_structure": ss_prov,
+            "plddt": "user_supplied" if valid_plddt else "none",
             "esmc_conservation": esmc_provenance,
-            "mpnn_recovery": "user_supplied" if mpnn_recovery_track else "none",
+            "mpnn_recovery": "user_supplied" if valid_mpnn else "none",
         },
         "tracks": {
-            "secondary_structure": ss_norm[:aln_len] if ss_norm else "",
-            "plddt": plddt_track[:aln_len] if plddt_track else [],
-            "esmc_conservation": effective_esmc[:aln_len],
-            "mpnn_recovery": mpnn_recovery_track[:aln_len] if mpnn_recovery_track else [],
+            "secondary_structure": ss_norm,
+            "plddt": valid_plddt,
+            "esmc_conservation": effective_esmc,
+            "mpnn_recovery": valid_mpnn,
             "cdrs": auto_cdrs,
         },
         "sequences": [
@@ -324,19 +444,20 @@ def build_figmol_3d_deep_link(
     figmol_base_url: str = "http://127.0.0.1:8765",
 ) -> dict[str, Any]:
     """Generate both an HTTP deep link and equivalent MCP/NL instruction to focus a residue in FigMOL Studio."""
-    params: dict[str, str] = {"focus": f"{chain}:{residue_seq}"}
+    clean_chain = re.sub(r"[^A-Za-z0-9]", "", chain or "A")[:4] or "A"
+    params: dict[str, str] = {"focus": f"{clean_chain}:{int(residue_seq)}"}
     if structure_path:
         params["structure"] = structure_path
     url = f"{figmol_base_url.rstrip('/')}/?{urlencode(params)}"
     return {
-        "chain": chain,
-        "auth_seq_id": residue_seq,
+        "chain": clean_chain,
+        "auth_seq_id": int(residue_seq),
         "deep_link_url": url,
-        "figmol_nl_command": f"高亮残基 {chain}:{residue_seq}",
+        "figmol_nl_command": f"高亮残基 {clean_chain}:{int(residue_seq)}",
         "figmol_mcp_call": {
             "server": "figmol",
             "tool": "natural_language_edit",
-            "arguments": {"instruction": f"highlight residue {chain}:{residue_seq}"},
+            "arguments": {"instruction": f"highlight residue {clean_chain}:{int(residue_seq)}"},
         },
     }
 
@@ -345,7 +466,6 @@ def generate_benchmark_msa_fasta(num_sequences: int = 10000, length: int = 120, 
     """Generate a realistic synthetic MSA benchmark (e.g. 10,000 sequences) for Web Canvas 60fps stress testing."""
     rng = np.random.default_rng(seed)
     alphabet = np.array(list("ACDEFGHIKLMNPQRSTVWY"))
-    # Seed a conserved nanobody-like master sequence with conserved Cys23/Trp41/Cys104 motifs
     base = list(
         "QVQLVESGGGLVQAGGSLRLSCAASGRTFSSYAMGWFRQAPGKEREFVAAISWSGGSTYYADSVKGRFTISRDNAKNTVYLQMNSLKPEDTAVYYCAADRRGYYGSGSYDYWGQGTQVTV"
     )

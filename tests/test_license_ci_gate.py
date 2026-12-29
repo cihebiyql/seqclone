@@ -99,8 +99,28 @@ def test_seqclone_gate_blocks_policy_evasions(tmp_path: Path):
         encoding="utf-8",
     )
     (web / "Bad.tsx").write_text('const p = "CycPeptMPDB_Peptide_All.csv";\n', encoding="utf-8")
+    (src / "bad_re.py").write_text("def decrypt_blr(blob):\n    return blob\n", encoding="utf-8")
     rep_src = mod.AuditReport()
     mod.audit_source_tree([tmp_path / "src", tmp_path / "web" / "src"], rep_src, policy=policy)
     assert not rep_src.ok
     assert len([v for v in rep_src.violations if v.code == "BLOCKED-IMPORT"]) >= 4
     assert any(v.code == "DATA-CYCPEPTMPDB-NC" for v in rep_src.violations)
+    # Policy-driven FORMAT-NO-REVERSE-ENG guard (LIC-01)
+    assert any(v.code == "FORMAT-NO-REVERSE-ENG" for v in rep_src.violations)
+
+    # 4. Ecosystem-scoped yellow policy (LIC-01): Python-approved `gemmi` MUST NOT be allowed in npm!
+    rep_eco = mod.AuditReport()
+    mod.audit_npm_dependencies(
+        policy=policy,
+        report=rep_eco,
+        synthetic_lock={"packages": {"node_modules/gemmi": {"version": "1.0.0", "license": "MPL-2.0", "dev": False}}},
+    )
+    assert not rep_eco.ok
+    assert any(v.code == "UNAPPROVED-YELLOW" for v in rep_eco.violations)
+
+    # 5. Green alias driven by policy JSON (`BlueOak-1.0.0` accepted ONLY when declared in policy)
+    tier_ok, _ = mod.evaluate_spdx_expression("BlueOak-1.0.0", policy)
+    assert tier_ok == "green"
+    stripped_policy = {**policy, "allowed_spdx_green": ["MIT"], "allowed_green_aliases": {}}
+    tier_blocked, _ = mod.evaluate_spdx_expression("BlueOak-1.0.0", stripped_policy)
+    assert tier_blocked == "unknown"

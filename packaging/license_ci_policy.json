@@ -1,10 +1,12 @@
 {
-  "schema_version": "1.0.0",
-  "audit_date": "2026-12-25",
-  "purpose": "Automated CI license & IP compliance gate for FigMOL Studio (Suite 1) and SeqClone (Suite 2). Fails PR/release build if any denied license or blocked package appears in Python (PyPI/pyproject/venv) or JS/TS (package-lock.json/node_modules) dependencies.",
+  "schema_version": "1.1.0",
+  "audit_date": "2026-12-26",
+  "purpose": "Single machine-readable source of truth for automated CI license & IP compliance across SeqClone (MIT, zero GPL). Fails PR/release build if any denied license, blocked package, or patent/data/format guard violation appears in Python or npm dependencies or source trees.",
   "allowed_spdx_green": [
     "MIT",
     "MIT-0",
+    "MIT-CMU",
+    "BlueOak-1.0.0",
     "BSD-2-Clause",
     "BSD-3-Clause",
     "BSD-3-Clause-Clear",
@@ -16,10 +18,38 @@
     "PSF-2.0",
     "Python-2.0",
     "CC0-1.0",
+    "CC-BY-3.0",
     "CC-BY-4.0",
     "Unlicense",
     "LicenseRef-Biopython-License-Agreement"
   ],
+  "allowed_green_aliases": {
+    "MIT-CMU": "MIT-CMU",
+    "MIT/X11": "MIT",
+    "BLUEOAK-1.0.0": "BlueOak-1.0.0",
+    "CC-BY-3.0": "CC-BY-3.0",
+    "PYTHON-2.0.1": "Python-2.0",
+    "PSFL": "PSF-2.0",
+    "PSF2": "PSF-2.0",
+    "PSF": "PSF-2.0",
+    "APACHE-2.0-WITH-LLVM-EXCEPTION": "Apache-2.0",
+    "APACHE 2.0 LICENSE": "Apache-2.0",
+    "BSD": "BSD-3-Clause",
+    "BSD-LIKE": "BSD-3-Clause",
+    "BSD 3-CLAUSE": "BSD-3-Clause",
+    "BIOPYTHON": "LicenseRef-Biopython-License-Agreement"
+  },
+  "notice_obligations": {
+    "MIT": "Retain copyright notice and permission notice in shipped distributions and THIRD_PARTY_NOTICES.md.",
+    "BSD-2-Clause": "Retain copyright notice and conditions in binary/source notices.",
+    "BSD-3-Clause": "Retain copyright notice, conditions, and non-endorsement clause in THIRD_PARTY_NOTICES.md.",
+    "Apache-2.0": "Retain copyright notice, license text, and upstream NOTICE file when present.",
+    "ISC": "Retain copyright and permission notice.",
+    "CC-BY-4.0": "Attribute upstream data/specification source (e.g. IMGT) with license notice.",
+    "MPL-2.0": "Weak copyleft file-level; consume only as unmodified external package/build tool; disclose in THIRD_PARTY_NOTICES.md.",
+    "LGPL-2.1-or-later": "Weak copyleft dynamic wheel only; zero static vendoring into MIT source tree.",
+    "LGPL-3.0-or-later": "Weak copyleft dynamic wheel only; zero static vendoring into MIT source tree."
+  },
   "allowed_spdx_yellow_dynamic_only": [
     "MPL-2.0",
     "LGPL-2.1-only",
@@ -28,14 +58,38 @@
     "LGPL-3.0-or-later"
   ],
   "yellow_dynamic_policy": {
-    "rule": "Must be consumed unmodified as external PyPI/Conda wheels (no vendoring or static copying into MIT source tree). Must be recorded in THIRD_PARTY_NOTICES.md.",
+    "rule": "Ecosystem-scoped weak-copyleft allowlist: Python wheel exceptions NEVER apply to npm packages, and npm build-tool exceptions NEVER apply to runtime bundles or Python wheels.",
     "approved_yellow_packages": {
-      "gemmi": "MPL-2.0 (unmodified wheel)",
-      "propka": "LGPL-2.1 (optional dynamic wheel)",
+      "gemmi": "MPL-2.0 (unmodified Python wheel)",
+      "propka": "LGPL-2.1 (optional dynamic Python wheel)",
       "mdanalysis": "LGPL-3.0-or-later (v2.8.0+ ONLY; reject <2.8.0 which was GPL-2.0!)",
-      "mdtraj": "LGPL-2.1-or-later (optional dynamic wheel)",
-      "openmm": "MIT core + LGPL GPU plugins (optional dynamic wheel)"
+      "mdtraj": "LGPL-2.1-or-later (optional dynamic Python wheel)",
+      "openmm": "MIT core + LGPL GPU plugins (optional dynamic Python wheel)"
     },
+    "approved_yellow_packages_python": {
+      "gemmi": "MPL-2.0 (unmodified Python wheel)",
+      "propka": "LGPL-2.1 (optional dynamic Python wheel)",
+      "mdanalysis": "LGPL-3.0-or-later (v2.8.0+ ONLY; reject <2.8.0 which was GPL-2.0!)",
+      "mdtraj": "LGPL-2.1-or-later (optional dynamic Python wheel)",
+      "openmm": "MIT core + LGPL GPU plugins (optional dynamic Python wheel)"
+    },
+    "infra_yellow_allowlist_python": [
+      "certifi"
+    ],
+    "approved_dev_build_yellow_npm": [
+      "lightningcss",
+      "lightningcss-android-arm64",
+      "lightningcss-darwin-arm64",
+      "lightningcss-darwin-x64",
+      "lightningcss-freebsd-x64",
+      "lightningcss-linux-arm-gnueabihf",
+      "lightningcss-linux-arm64-gnu",
+      "lightningcss-linux-arm64-musl",
+      "lightningcss-linux-x64-gnu",
+      "lightningcss-linux-x64-musl",
+      "lightningcss-win32-arm64-msvc",
+      "lightningcss-win32-x64-msvc"
+    ],
     "version_floors": {
       "mdanalysis": ">=2.8.0",
       "pdb2pqr": ">=3.0.0"
@@ -82,33 +136,60 @@
     "mixmhc2pred": "Ludwig Institute Academic Non-Commercial Only",
     "bigmhc": "JHU Academic Non-Commercial Only",
     "mhcnuggets": "JHU Academic Non-Commercial Only",
-    "molecularnodes": "GPL-3.0"
+    "molecularnodes": "GPL-3.0",
+    "snapgene-reader": "Transitive GPL-3.0 html2text dependency (use clean-room MIT TLV reader instead)"
   },
   "blocked_data_and_patent_guards": [
     {
       "id": "PATENT-SAP-US9922164B2",
       "description": "MIT/Novartis Spatial Aggregation Propensity (SAP) patent US9922164B2 ACTIVE until 2029-06-19",
-      "rule": "Do NOT implement MIT dynamic SAP scoring for aggregation-reducing mutation design before 2029-06-19. Use FreeSASA (MIT) + TAP PSH (BSD-3) surface patches."
+      "rule": "Do NOT implement MIT dynamic SAP scoring for aggregation-reducing mutation design before 2029-06-19. Use FreeSASA (MIT) + TAP PSH (BSD-3) surface patches.",
+      "regex_patterns": [
+        "def\\s+(?:compute_sap|spatial_aggregation_propensity|sap_mutation_recommend)\\b"
+      ],
+      "case_insensitive": false,
+      "allow_scoped_escape": false
     },
     {
       "id": "DATA-CYCPEPTMPDB-NC",
       "description": "CycPeptMPDB is academic-use-only (no commercial redistribution)",
-      "rule": "Reject any bundled dataset/CSV/SQLite referencing CycPeptMPDB_v1.2 or CycPeptMPDB_Peptide_All.csv. Use a verified commercial-safe clean-room catalog configured via environment variables."
+      "rule": "Reject any bundled dataset/CSV/SQLite referencing CycPeptMPDB_v1.2 or CycPeptMPDB_Peptide_All.csv. Use a verified commercial-safe clean-room catalog configured via environment variables.",
+      "regex_patterns": [
+        "CycPeptMPDB_v1\\.2|CycPeptMPDB_Peptide_All\\.csv"
+      ],
+      "case_insensitive": true,
+      "allow_scoped_escape": true
     },
     {
       "id": "DATA-UNIMOD-COPYLEFT",
       "description": "Unimod uses a Copyleft data license",
-      "rule": "Never mix Unimod XML/tables into MIT core source/DB; keep optional crosswalk physically separated."
+      "rule": "Never mix Unimod XML/tables into MIT core source/DB; keep optional crosswalk physically separated.",
+      "regex_patterns": [
+        "CREATE\\s+TABLE\\s+.*unimod_crossref|unimod\\.xml"
+      ],
+      "case_insensitive": true,
+      "allow_scoped_escape": false
     },
     {
       "id": "WEIGHTS-PROTENIX-V2",
       "description": "Protenix-v2 weights are proprietary & confidential",
-      "rule": "Only interoperate with Apache-2.0 Protenix v1 or MIT Boltz-2 / BoltzGen / BSD-3 Foundry(RFD3) / Apache-2.0 Chai-1."
+      "rule": "Only interoperate with Apache-2.0 Protenix v1 or MIT Boltz-2 / BoltzGen / BSD-3 Foundry(RFD3) / Apache-2.0 Chai-1.",
+      "regex_patterns": [
+        "protenix[-_]?v2"
+      ],
+      "case_insensitive": true,
+      "allow_scoped_escape": true
     },
     {
       "id": "FORMAT-NO-REVERSE-ENG",
       "description": "DMCA §1201 / EULA boundary",
-      "rule": "Never reverse-engineer proprietary encrypted instrument containers (.blr, .res) or decompile SnapGene client. Use official exports, Benchling allotropy (MIT), or clean-room MIT binary TLV readers for import only; internal storage must be GenBank/SBOL/mmCIF/JSON."
+      "rule": "Never reverse-engineer proprietary encrypted instrument containers (.blr, .res) or decompile SnapGene client. Use official exports, Benchling allotropy (MIT), or clean-room MIT binary TLV readers for import only; internal storage must be GenBank/SBOL/mmCIF/JSON.",
+      "regex_patterns": [
+        "def\\s+(?:decrypt_blr|decrypt_res|crack_snapgene|decompile_snapgene)\\b",
+        "(?:import|from)\\s+(?:biacore_decrypt|octet_blr_crack)\\b"
+      ],
+      "case_insensitive": true,
+      "allow_scoped_escape": false
     }
   ]
 }
