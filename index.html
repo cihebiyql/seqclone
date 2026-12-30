@@ -1,0 +1,2086 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SeqClone — Local-First MSA, ESPript &amp; Batch Cloning Workbench</title>
+    <meta
+      name="description"
+      content="Open-source MIT local-first workbench for 10k Canvas MSA, ESPript SVG, IMGT antibody humanization, SantaLucia primers, 96/384 cloning, Sanger QC &amp; 8 MCP tools."
+    />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://cihebiyql.github.io/seqclone/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="SeqClone" />
+    <meta property="og:title" content="SeqClone — Local-First MSA, ESPript &amp; Batch Cloning Workbench" />
+    <meta
+      property="og:description"
+      content="Open-source (MIT, zero GPL) local-first workbench for ESPript MSA SVG, IMGT antibody numbering &amp; humanization, 96/384 Golden Gate/Gibson cloning, Sanger .ab1 QC &amp; 8 MCP tools."
+    />
+    <meta property="og:url" content="https://cihebiyql.github.io/seqclone/" />
+    <meta property="og:image" content="https://cihebiyql.github.io/seqclone/og-card.png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta property="og:image:alt" content="SeqClone editorial card showing local Web Studio Canvas MSA with AssayLink wet-lab overlay and ESPript publication vector SVG" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="SeqClone — Local-First MSA, ESPript &amp; Batch Cloning Workbench" />
+    <meta
+      name="twitter:description"
+      content="Open-source MIT local-first workbench: 10k Canvas MSA, ESPript SVG, IMGT antibody humanization, SantaLucia primers, 96/384 cloning, Sanger .ab1 QC &amp; 8 MCP tools."
+    />
+    <meta name="twitter:image" content="https://cihebiyql.github.io/seqclone/og-card.png" />
+    <meta name="twitter:image:alt" content="SeqClone editorial card showing local Web Studio Canvas MSA with AssayLink wet-lab overlay and ESPript publication vector SVG" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314191F'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='700' font-size='13' fill='%23FFFFFF'%3ESC%3C/text%3E%3C/svg%3E"
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://cihebiyql.github.io/seqclone/#website",
+            "name": "SeqClone",
+            "url": "https://cihebiyql.github.io/seqclone/",
+            "description": "Static interactive showcase and documentation hub for SeqClone, an open-source MIT local-first 1D sequence analysis, ESPript MSA, antibody humanization, and 96/384-well batch cloning workbench.",
+            "inLanguage": ["en", "zh-CN"]
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://cihebiyql.github.io/seqclone/#app",
+            "name": "SeqClone",
+            "description": "Open-source, MIT-licensed, local-first workbench for 1D protein/DNA sequence analysis, 10,000+ sequence HTML5 Canvas MSA, publication-grade ESPript vector SVG export, commercial-safe antibody/VHH numbering and 3-tier Foote-Winter Vernier humanization, Neighbor-Joining bootstrap phylogenetics, clean-room SantaLucia/Owczarzy primer thermodynamics, 96/384-well Golden Gate and Gibson batch cloning, 3-6 part Potapov multi-part assembly, read-only SnapGene .dna import, Sanger .ab1 96/384-well clone verification QC, Twist/IDT plate ordering, and an 8-tool MCP server.",
+            "url": "https://cihebiyql.github.io/seqclone/",
+            "image": "https://cihebiyql.github.io/seqclone/og-card.png",
+            "applicationCategory": "ScientificApplication",
+            "operatingSystem": "Windows, macOS, Linux",
+            "softwareVersion": "0.2.0",
+            "license": "https://opensource.org/licenses/MIT",
+            "isAccessibleForFree": true,
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "author": {
+              "@type": "Person",
+              "name": "Qiule Yu"
+            },
+            "featureList": [
+              "10,000+ sequence virtualized HTML5 Canvas MSA viewer (FASTA, A3M, Stockholm, Clustal) with AssayLink wet-lab overlay",
+              "Publication-grade ESPript vector SVG export with secondary structure and conservation/PLM tracks",
+              "Commercial-safe antibody and VHH numbering (IMGT CC BY-4.0, Chothia, Kabat) and 3-tier Foote-Winter Vernier humanization advisor",
+              "Vectorized Saitou-Nei Neighbor-Joining and UPGMA phylograms with bootstrap resampling",
+              "Clean-room MIT SantaLucia (2004) and Owczarzy (2008) nearest-neighbor primer thermodynamics",
+              "96/384-well batch codon optimization, Golden Gate and Gibson assembly, 3-6 part Potapov multi-part assembly, and physical ligated-plasmid ORF verification",
+              "Read-only clean-room MIT SnapGene .dna binary TLV importer and 96/384-well Sanger .ab1/FASTQ/FASTA clone verification QC",
+              "Twist Bioscience and IDT plate ordering CSV export with Plate Map JSON and offline air-gap mode",
+              "8-tool Model Context Protocol (MCP) server for AI coding agents and FigMOL Studio 3D annotation export"
+            ],
+            "keywords": "bioinformatics, multiple-sequence-alignment, espript, antibody-numbering, antibody-humanization, molecular-cloning, golden-gate, gibson-assembly, primer-design, sanger-qc, mcp-server, local-first"
+          },
+          {
+            "@type": "SoftwareSourceCode",
+            "@id": "https://cihebiyql.github.io/seqclone/#source",
+            "name": "SeqClone",
+            "codeRepository": "https://github.com/cihebiyql/seqclone",
+            "url": "https://cihebiyql.github.io/seqclone/",
+            "programmingLanguage": ["Python", "TypeScript"],
+            "runtimePlatform": "Python 3.11+",
+            "license": "https://opensource.org/licenses/MIT",
+            "version": "0.2.0",
+            "author": {
+              "@type": "Person",
+              "name": "Qiule Yu"
+            }
+          }
+        ]
+      }
+    </script>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("seqclone-site-theme");
+          if (saved === "dark" || saved === "light") {
+            document.documentElement.setAttribute("data-theme", saved);
+          } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+            document.documentElement.setAttribute("data-theme", "dark");
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      :root {
+        --canvas: #F8F8F6;
+        --surface: #FFFFFF;
+        --surface-subtle: #F2F3F5;
+        --border: #DFE3E8;
+        --border-strong: #C4CCD4;
+
+        --ink: #14191F;
+        --ink-secondary: #344054;
+        --ink-muted: #5A6472;
+        --ink-faint: #8B95A1;
+
+        --cobalt: #164E87;
+        --cobalt-dark: #103A66;
+        --cobalt-soft: #EDF3F9;
+        --cobalt-border: #C5D6E8;
+        --teal: #146C65;
+        --teal-soft: #ECF5F4;
+        --teal-border: #BBDAD6;
+
+        --amber: #A16207;
+        --amber-dark: #854D0E;
+        --amber-soft: #FDF8EE;
+        --amber-border: #E9D5A1;
+        --rose: #B43448;
+        --rose-soft: #FCF0F2;
+        --rose-border: #EBC3CA;
+
+        --font-serif: Georgia, "Noto Serif SC", "Songti SC", "Times New Roman", serif;
+        --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        --font-mono: "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, Menlo, monospace;
+
+        --radius-sm: 6px;
+        --radius-md: 8px;
+        --radius-lg: 10px;
+        --max-w: 1180px;
+      }
+
+      [data-theme="dark"] {
+        --canvas: #111317;
+        --surface: #181B20;
+        --surface-subtle: #1F242B;
+        --border: #2B313B;
+        --border-strong: #3A4250;
+
+        --ink: #ECEDF0;
+        --ink-secondary: #C5CBD4;
+        --ink-muted: #8E97A4;
+        --ink-faint: #68717E;
+
+        --cobalt: #5B9BD5;
+        --cobalt-dark: #4A8AC4;
+        --cobalt-soft: rgba(91, 155, 213, 0.13);
+        --cobalt-border: rgba(91, 155, 213, 0.32);
+        --teal: #4BA89F;
+        --teal-soft: rgba(75, 168, 159, 0.13);
+        --teal-border: rgba(75, 168, 159, 0.30);
+
+        --amber: #D9A441;
+        --amber-dark: #E5BA67;
+        --amber-soft: rgba(217, 164, 65, 0.13);
+        --amber-border: rgba(217, 164, 65, 0.30);
+        --rose: #D96B7B;
+        --rose-soft: rgba(217, 107, 123, 0.14);
+        --rose-border: rgba(217, 107, 123, 0.34);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+        overflow-x: clip;
+      }
+
+      body {
+        margin: 0;
+        background: var(--canvas);
+        color: var(--ink);
+        font-family: var(--font-sans);
+        font-size: 15px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+        overflow-x: clip;
+      }
+
+      a {
+        color: var(--cobalt);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--cobalt);
+        outline-offset: 2px;
+      }
+
+      code,
+      pre,
+      .mono {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .container {
+        width: 100%;
+        max-width: var(--max-w);
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+
+      /* Topbar (56px, sticky, quiet chrome) */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        min-height: 56px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .topbar-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        min-height: 56px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--ink);
+        font-weight: 700;
+        font-size: 15px;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .brand:hover {
+        text-decoration: none;
+      }
+
+      .brand-mark {
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        background: var(--ink);
+        color: var(--surface);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+      }
+
+      .brand-ver {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--ink-muted);
+        border: 1px solid var(--border);
+        background: var(--surface-subtle);
+        padding: 2px 7px;
+        border-radius: 4px;
+      }
+
+      .top-nav {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+      }
+
+      .top-nav a {
+        color: var(--ink-secondary);
+        font-size: 13.5px;
+        font-weight: 500;
+        padding: 4px 0;
+        white-space: nowrap;
+      }
+
+      .top-nav a:hover {
+        color: var(--ink);
+        text-decoration: none;
+      }
+
+      .top-right {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-shrink: 0;
+      }
+
+      .suite-bar {
+        display: inline-flex;
+        align-items: center;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--surface-subtle);
+        padding: 2px;
+        gap: 2px;
+      }
+
+      .suite-link {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--ink-muted);
+        padding: 4px 8px;
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+
+      .suite-link:hover {
+        color: var(--ink);
+        background: var(--surface);
+        text-decoration: none;
+      }
+
+      .suite-link[aria-current="page"] {
+        color: var(--cobalt);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        font-weight: 600;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        font-family: var(--font-sans);
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 1.2;
+        padding: 7px 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--ink);
+        cursor: pointer;
+        white-space: nowrap;
+        text-decoration: none;
+      }
+
+      .btn:hover {
+        background: var(--surface-subtle);
+        text-decoration: none;
+      }
+
+      .btn-primary {
+        background: var(--cobalt);
+        border-color: var(--cobalt);
+        color: #FFFFFF;
+      }
+
+      .btn-primary:hover {
+        background: var(--cobalt-dark);
+        border-color: var(--cobalt-dark);
+        color: #FFFFFF;
+      }
+
+      .btn-sm {
+        font-size: 12px;
+        padding: 5px 10px;
+      }
+
+      /* Mobile suite ribbon (visible on smaller viewports) */
+      .mobile-suite-strip {
+        display: none;
+        background: var(--surface-subtle);
+        border-bottom: 1px solid var(--border);
+        padding: 8px 0;
+      }
+
+      .mobile-suite-inner {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        font-size: 12px;
+      }
+
+      .mobile-suite-label {
+        color: var(--ink-muted);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        margin-right: 4px;
+      }
+
+      /* Sections */
+      main {
+        padding-bottom: 56px;
+      }
+
+      .section {
+        padding: 40px 0 0;
+      }
+
+      .section-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        margin-bottom: 16px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .section-title {
+        margin: 0;
+        font-family: var(--font-serif);
+        font-size: 24px;
+        font-weight: 700;
+        line-height: 1.25;
+        color: var(--ink);
+        letter-spacing: -0.01em;
+      }
+
+      .section-meta {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--ink-muted);
+      }
+
+      /* Hero */
+      .hero {
+        padding: 36px 0 24px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .hero-eyebrow {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        color: var(--cobalt);
+        margin-bottom: 10px;
+      }
+
+      .hero-title {
+        margin: 0 0 12px;
+        font-family: var(--font-serif);
+        font-size: clamp(30px, 4.2vw, 44px);
+        font-weight: 700;
+        line-height: 1.12;
+        letter-spacing: -0.02em;
+        color: var(--ink);
+      }
+
+      .hero-lead {
+        margin: 0 0 12px;
+        max-width: 900px;
+        font-size: 16px;
+        line-height: 1.62;
+        color: var(--ink-secondary);
+      }
+
+      .hero-zh {
+        margin: 0 0 20px;
+        max-width: 900px;
+        font-size: 13.5px;
+        line-height: 1.68;
+        color: var(--ink-muted);
+      }
+
+      .hero-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 20px;
+      }
+
+      /* Uniform 1px callout banner (NO thick border-left) */
+      .notice-banner {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 14px;
+        flex-wrap: wrap;
+        padding: 12px 16px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--cobalt-border);
+        background: var(--cobalt-soft);
+        color: var(--ink);
+        font-size: 13.5px;
+        margin-bottom: 20px;
+      }
+
+      .notice-banner strong {
+        color: var(--cobalt);
+        font-weight: 600;
+      }
+
+      .alert-amber {
+        padding: 14px 16px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--amber-border);
+        background: var(--amber-soft);
+        color: var(--ink);
+        font-size: 13.5px;
+      }
+
+      .alert-amber-title {
+        display: block;
+        font-weight: 600;
+        color: var(--amber-dark);
+        margin-bottom: 4px;
+      }
+
+      /* Flat hairline KPI ribbon */
+      .kpi-ribbon {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        background: var(--surface);
+        overflow: hidden;
+      }
+
+      .kpi-cell {
+        padding: 12px 14px;
+        border-right: 1px solid var(--border);
+        min-width: 0;
+      }
+
+      .kpi-cell:last-child {
+        border-right: 0;
+      }
+
+      .kpi-val {
+        font-family: var(--font-mono);
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--ink);
+        line-height: 1.3;
+      }
+
+      .kpi-lbl {
+        font-size: 12px;
+        color: var(--ink-muted);
+        margin-top: 2px;
+      }
+
+      /* Interactive Static Showcase */
+      .showcase-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        overflow: hidden;
+      }
+
+      .tab-strip {
+        display: flex;
+        align-items: stretch;
+        gap: 0;
+        overflow-x: auto;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface-subtle);
+      }
+
+      .tab-btn {
+        appearance: none;
+        border: 0;
+        border-right: 1px solid var(--border);
+        border-bottom: 2px solid transparent;
+        background: transparent;
+        color: var(--ink-secondary);
+        font-family: var(--font-sans);
+        font-size: 13.5px;
+        font-weight: 500;
+        padding: 12px 16px;
+        cursor: pointer;
+        white-space: nowrap;
+        flex: 1 0 auto;
+        text-align: left;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .tab-btn:last-child {
+        border-right: 0;
+      }
+
+      .tab-btn:hover {
+        background: var(--surface);
+        color: var(--ink);
+      }
+
+      .tab-btn[aria-selected="true"] {
+        background: var(--surface);
+        color: var(--cobalt);
+        border-bottom-color: var(--cobalt);
+        font-weight: 600;
+      }
+
+      .tab-num {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--ink-faint);
+      }
+
+      .tab-btn[aria-selected="true"] .tab-num {
+        color: var(--cobalt);
+      }
+
+      .scene-panel {
+        padding: 20px;
+      }
+
+      .scene-panel[hidden] {
+        display: none;
+      }
+
+      .scene-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
+        gap: 20px;
+        align-items: start;
+      }
+
+      .plate-wrap {
+        min-width: 0;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        background: var(--surface-subtle);
+        overflow: hidden;
+      }
+
+      .plate-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--border);
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        color: var(--ink-muted);
+      }
+
+      .plate-trigger {
+        display: block;
+        width: 100%;
+        padding: 0;
+        border: 0;
+        background: var(--surface);
+        cursor: zoom-in;
+        line-height: 0;
+      }
+
+      .plate-img {
+        display: block;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 16 / 10;
+        object-fit: contain;
+        background: #FFFFFF;
+      }
+
+      .plate-caption {
+        padding: 9px 12px;
+        border-top: 1px solid var(--border);
+        font-size: 12.5px;
+        color: var(--ink-muted);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .scene-meta {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .scene-heading {
+        margin: 0;
+        font-family: var(--font-serif);
+        font-size: 20px;
+        font-weight: 700;
+        line-height: 1.3;
+        color: var(--ink);
+      }
+
+      .scene-desc {
+        margin: 0;
+        font-size: 13.5px;
+        color: var(--ink-secondary);
+      }
+
+      .stat-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .stat-box {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--surface-subtle);
+        padding: 8px 10px;
+        min-width: 0;
+      }
+
+      .stat-k {
+        font-size: 11px;
+        color: var(--ink-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        font-family: var(--font-mono);
+      }
+
+      .stat-v {
+        font-family: var(--font-mono);
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ink);
+        margin-top: 2px;
+        word-break: break-word;
+      }
+
+      .mini-table-wrap {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        overflow-x: auto;
+        background: var(--surface);
+      }
+
+      .mini-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .mini-table th,
+      .mini-table td {
+        padding: 6px 8px;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      .mini-table tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .mini-table th {
+        background: var(--surface-subtle);
+        color: var(--ink-muted);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .badge {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 4px;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-weight: 500;
+        border: 1px solid var(--border);
+        background: var(--surface-subtle);
+        color: var(--ink-secondary);
+        white-space: nowrap;
+      }
+
+      .badge-warn {
+        border-color: var(--amber-border);
+        background: var(--amber-soft);
+        color: var(--amber-dark);
+      }
+
+      .badge-fail {
+        border-color: var(--rose-border);
+        background: var(--rose-soft);
+        color: var(--rose);
+      }
+
+      /* Code blocks */
+      .code-box {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--surface-subtle);
+        overflow: hidden;
+      }
+
+      .code-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--border);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--ink-muted);
+      }
+
+      .code-pre {
+        margin: 0;
+        padding: 10px 12px;
+        font-size: 12px;
+        line-height: 1.55;
+        color: var(--ink);
+        overflow-x: auto;
+        white-space: pre;
+      }
+
+      /* Cards & Tables */
+      .two-col {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        padding: 18px;
+        min-width: 0;
+      }
+
+      .card h3 {
+        margin: 0 0 8px;
+        font-family: var(--font-serif);
+        font-size: 17px;
+        font-weight: 700;
+        color: var(--ink);
+      }
+
+      .card p {
+        margin: 0 0 12px;
+        font-size: 13.5px;
+        color: var(--ink-secondary);
+      }
+
+      .ref-table-wrap {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        overflow-x: auto;
+      }
+
+      .ref-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+
+      .ref-table th,
+      .ref-table td {
+        padding: 9px 12px;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      .ref-table tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .ref-table th {
+        background: var(--surface-subtle);
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--ink-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+      }
+
+      .ref-table code {
+        font-size: 12px;
+        color: var(--cobalt);
+        white-space: nowrap;
+      }
+
+      .kv-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 8px;
+      }
+
+      .kv-list li {
+        font-size: 13.5px;
+        color: var(--ink-secondary);
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+      }
+
+      .kv-list li:first-child {
+        padding-top: 0;
+        border-top: 0;
+      }
+
+      .kv-list strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      /* Footer */
+      .site-footer {
+        border-top: 1px solid var(--border);
+        background: var(--surface);
+        padding: 28px 0 36px;
+        font-size: 13px;
+        color: var(--ink-muted);
+      }
+
+      .footer-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.3fr) repeat(4, minmax(0, 1fr));
+        gap: 16px;
+        margin-bottom: 20px;
+      }
+
+      .footer-col-title {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--ink);
+        margin: 0 0 8px;
+      }
+
+      .footer-links {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 5px;
+      }
+
+      .footer-links a {
+        color: var(--ink-secondary);
+        font-size: 12.5px;
+      }
+
+      .footer-links a:hover {
+        color: var(--cobalt);
+      }
+
+      .footer-bottom {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+        font-family: var(--font-mono);
+        font-size: 12px;
+      }
+
+      /* Single-layer Lightbox modal */
+      .lightbox[hidden] {
+        display: none;
+      }
+
+      .lightbox {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        background: rgba(15, 19, 25, 0.78);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+
+      .lightbox-dialog {
+        width: 100%;
+        max-width: 1260px;
+        max-height: 92vh;
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-lg);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .lightbox-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface-subtle);
+      }
+
+      .lightbox-title {
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--ink);
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .lightbox-body {
+        padding: 12px;
+        overflow: auto;
+        background: var(--canvas);
+        display: flex;
+        justify-content: center;
+      }
+
+      .lightbox-body img {
+        display: block;
+        width: 100%;
+        height: auto;
+        max-width: 1440px;
+        aspect-ratio: 16 / 10;
+        object-fit: contain;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: #FFFFFF;
+      }
+
+      /* Responsive */
+      @media (max-width: 1024px) {
+        .scene-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .kpi-ribbon {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .kpi-cell {
+          border-bottom: 1px solid var(--border);
+        }
+        .footer-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+
+      @media (max-width: 820px) {
+        .top-nav,
+        .suite-bar {
+          display: none;
+        }
+        .mobile-suite-strip {
+          display: block;
+        }
+        .two-col {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+
+      @media (max-width: 520px) {
+        .container {
+          padding: 0 14px;
+        }
+        .kpi-ribbon {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .kpi-cell {
+          border-right: 0;
+        }
+        .stat-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .scene-panel {
+          padding: 14px;
+        }
+        .footer-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .brand-ver {
+          display: none;
+        }
+        .ref-table th:last-child,
+        .ref-table td:last-child {
+          min-width: 210px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="#top">
+          <span class="brand-mark" aria-hidden="true">SC</span>
+          <span>SeqClone</span>
+          <span class="brand-ver">v0.2.0 &middot; MIT</span>
+        </a>
+
+        <nav class="top-nav" aria-label="Page sections">
+          <a href="#showcase">Showcase</a>
+          <a href="#install">Install</a>
+          <a href="#reference">CLI &amp; MCP</a>
+          <a href="#privacy-cite">Privacy &amp; Cite</a>
+        </nav>
+
+        <div class="top-right">
+          <nav class="suite-bar" aria-label="4-Suite Protein Engineering Ecosystem">
+            <a class="suite-link" href="https://bio.xueguo.us/" rel="noopener">Suite Portal</a>
+            <a class="suite-link" href="https://cihebiyql.github.io/figmol/">FigMOL</a>
+            <a class="suite-link" href="https://cihebiyql.github.io/seqclone/" aria-current="page">SeqClone</a>
+            <a class="suite-link" href="https://cihebiyql.github.io/figdock/">FigDock</a>
+            <a class="suite-link" href="https://cihebiyql.github.io/assaylink/">AssayLink</a>
+          </nav>
+          <a class="btn btn-sm" href="https://github.com/cihebiyql/seqclone" rel="noopener">GitHub</a>
+          <button type="button" class="btn btn-sm" id="theme-toggle" aria-label="Switch color theme">Dark</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="mobile-suite-strip" aria-label="Sister suite navigation">
+      <div class="container mobile-suite-inner">
+        <span class="mobile-suite-label">Suite</span>
+        <a class="suite-link" href="https://bio.xueguo.us/" rel="noopener">Portal</a>
+        <a class="suite-link" href="https://cihebiyql.github.io/figmol/">FigMOL</a>
+        <a class="suite-link" href="https://cihebiyql.github.io/seqclone/" aria-current="page">SeqClone</a>
+        <a class="suite-link" href="https://cihebiyql.github.io/figdock/">FigDock</a>
+        <a class="suite-link" href="https://cihebiyql.github.io/assaylink/">AssayLink</a>
+      </div>
+    </div>
+
+    <main id="top">
+      <section class="hero">
+        <div class="container">
+          <div class="hero-eyebrow">Open-Source &middot; MIT &middot; Zero GPL / AGPL / NC &middot; 127.0.0.1 Local-First</div>
+          <h1 class="hero-title">SeqClone</h1>
+          <p class="hero-lead">
+            Local-first 1D protein and DNA workbench for 10,000+ sequence HTML5 Canvas MSA, publication ESPript vector SVGs, commercial-safe IMGT antibody/VHH numbering and 3-tier Foote&ndash;Winter Vernier humanization, Neighbor-Joining bootstrap phylograms, clean-room MIT SantaLucia (2004) / Owczarzy (2008) primers, 96/384-well Golden Gate &amp; Gibson cloning, Sanger <code>.ab1</code> QC, Twist/IDT plate ordering, and an 8-tool MCP server.
+          </p>
+          <p class="hero-zh" lang="zh-CN">
+            开源（MIT、全栈零 GPL/AGPL/非商用依赖）、本地优先（<code>127.0.0.1</code> + 随机会话令牌 + <code>--offline</code> 断网模式）的 1D 序列分析与高通量克隆工作台，与 <strong>FigMOL</strong>、<strong>FigDock</strong>、<strong>AssayLink</strong> 组成四套件本地科研工具链。覆盖万条序列 Canvas MSA 与 ESPript 矢量图、商用合规抗体/纳米抗体编号与 3 档人源化顾问、Bootstrap NJ 进化树、纯净室 SantaLucia 引物热力学、96/384 孔批量与 3&ndash;6 片段多片段组装、<code>.dna</code> 只读导入、Sanger <code>.ab1</code> 克隆回验 QC 与 8 工具 MCP 服务。
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#showcase">Explore 5 Studio Captures</a>
+            <a class="btn" href="https://github.com/cihebiyql/seqclone/releases/tag/v0.2.0" rel="noopener">Release v0.2.0 Wheel</a>
+            <a class="btn" href="#install">Install Guide</a>
+            <a class="btn" href="https://github.com/cihebiyql/seqclone" rel="noopener">View Repository</a>
+            <a class="btn" href="llms.txt">Read llms.txt</a>
+          </div>
+
+          <div class="notice-banner" role="note">
+            <div>
+              <strong>Static Interactive Showcase</strong> &mdash; No hosted cloud compute backend is deployed here. All MSA parsing, antibody numbering, cloning, Sanger <code>.ab1</code> QC, and MCP execution run locally on <code>127.0.0.1:8766</code> via <code>seqclone open --offline</code> so unpublished sequences stay on your machine.
+            </div>
+          </div>
+
+          <div class="kpi-ribbon" aria-label="Verified scope summary">
+            <div class="kpi-cell">
+              <div class="kpi-val">10,000+ seqs</div>
+              <div class="kpi-lbl">Virtualized Canvas MSA &amp; ESPript SVG</div>
+            </div>
+            <div class="kpi-cell">
+              <div class="kpi-val">14 CLI &middot; 8 MCP</div>
+              <div class="kpi-lbl">Typer CLI &amp; stdio / HTTP MCP tools</div>
+            </div>
+            <div class="kpi-cell">
+              <div class="kpi-val">96 / 384-well</div>
+              <div class="kpi-lbl">Batch cloning, Sanger QC &amp; Twist/IDT</div>
+            </div>
+            <div class="kpi-cell">
+              <div class="kpi-val">0 GPL / NC deps</div>
+              <div class="kpi-lbl">CI-enforced MIT clean-room stack</div>
+            </div>
+            <div class="kpi-cell">
+              <div class="kpi-val">127.0.0.1</div>
+              <div class="kpi-lbl">Loopback Studio &amp; --offline air-gap</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="showcase" aria-labelledby="showcase-heading">
+        <div class="container">
+          <div class="section-head">
+            <h2 class="section-title" id="showcase-heading">Interactive Static Showcase</h2>
+            <span class="section-meta">5 verified local Studio captures (1440&times;900) &middot; bundled synthetic fixtures</span>
+          </div>
+
+          <div class="showcase-card">
+            <div class="tab-strip" role="tablist" aria-label="SeqClone Studio scenes">
+              <button type="button" class="tab-btn" role="tab" id="tab-msa" aria-controls="panel-msa" aria-selected="true" data-scene="msa">
+                <span>MSA &amp; ESPript</span>
+                <span class="tab-num">01</span>
+              </button>
+              <button type="button" class="tab-btn" role="tab" id="tab-antibody" aria-controls="panel-antibody" aria-selected="false" tabindex="-1" data-scene="antibody">
+                <span>Antibody &amp; Tree</span>
+                <span class="tab-num">02</span>
+              </button>
+              <button type="button" class="tab-btn" role="tab" id="tab-cloning" aria-controls="panel-cloning" aria-selected="false" tabindex="-1" data-scene="cloning">
+                <span>Batch Cloning</span>
+                <span class="tab-num">03</span>
+              </button>
+              <button type="button" class="tab-btn" role="tab" id="tab-sanger" aria-controls="panel-sanger" aria-selected="false" tabindex="-1" data-scene="sanger">
+                <span>Sanger 96-Well QC</span>
+                <span class="tab-num">04</span>
+              </button>
+              <button type="button" class="tab-btn" role="tab" id="tab-plate" aria-controls="panel-plate" aria-selected="false" tabindex="-1" data-scene="plate">
+                <span>Plate &amp; Order</span>
+                <span class="tab-num">05</span>
+              </button>
+            </div>
+
+            <!-- Panel 1: MSA & ESPript -->
+            <div class="scene-panel" role="tabpanel" id="panel-msa" aria-labelledby="tab-msa">
+              <div class="scene-grid">
+                <div class="plate-wrap">
+                  <div class="plate-header">
+                    <span>STUDIO CAPTURE 01 &middot; MSA &amp; ESPRIPT</span>
+                    <span>assets/studio-msa-espript.png</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="plate-trigger"
+                    data-lightbox-src="assets/studio-msa-espript.png"
+                    data-lightbox-title="01 &mdash; HiDPI Canvas MSA, AssayLink Wet-Lab Heatmap &amp; Publication Layered ESPript Vector SVG"
+                    aria-label="Inspect full-resolution MSA and ESPript capture"
+                  >
+                    <img
+                      class="plate-img"
+                      src="assets/studio-msa-espript.png"
+                      width="1440"
+                      height="900"
+                      alt="SeqClone Studio MSA and ESPript view showing 6 VHH sequences across 122 columns with AssayLink Kd, Tm, and Monomer heatmap and publication ESPript SVG"
+                    />
+                  </button>
+                  <div class="plate-caption">
+                    <span>6 sequences &middot; 122 columns &middot; 105 strict identical &middot; 16 similar &middot; Mean ID 97.0%</span>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      data-lightbox-src="assets/studio-msa-espript.png"
+                      data-lightbox-title="01 &mdash; HiDPI Canvas MSA, AssayLink Wet-Lab Heatmap &amp; Publication Layered ESPript Vector SVG"
+                    >
+                      Inspect Full-Res Capture
+                    </button>
+                  </div>
+                </div>
+
+                <div class="scene-meta">
+                  <h3 class="scene-heading">HiDPI Canvas MSA, AssayLink Overlay &amp; ESPript Vector SVG</h3>
+                  <p class="scene-desc">
+                    Vectorized NumPy parser for FASTA, A3M, Stockholm, and Clustal with AssayLink wet-lab binding/stability tracks, IMGT CDR callouts, secondary-structure ribbon, and Illustrator/Inkscape-editable ESPript SVG export.
+                  </p>
+
+                  <div class="stat-grid">
+                    <div class="stat-box">
+                      <div class="stat-k">Alignment Matrix</div>
+                      <div class="stat-v">6 seqs &times; 122 cols</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">Conservation</div>
+                      <div class="stat-v">Strict: 105 &middot; Mean ID: 97%</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">IMGT CDR Spans</div>
+                      <div class="stat-v">CDR1(8) &middot; CDR2(8) &middot; CDR3(15)</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">AssayLink Overlay</div>
+                      <div class="stat-v">Wet-Lab: 6/6 &middot; FigMOL Chain A</div>
+                    </div>
+                  </div>
+
+                  <div class="mini-table-wrap">
+                    <table class="mini-table" aria-label="Captured AssayLink wet-lab rows">
+                      <thead>
+                        <tr>
+                          <th>Sequence</th>
+                          <th>Affin. (nM)</th>
+                          <th>Tm</th>
+                          <th>Mono</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr><td>Nb_Ref_VHH_WT</td><td>Kd=4.2</td><td>68&deg;</td><td>97%</td></tr>
+                        <tr><td>Nb_Var_01</td><td>Kd=0.85</td><td>72&deg;</td><td>99%</td></tr>
+                        <tr><td>Nb_Var_02</td><td>Kd=14.5</td><td>64&deg;</td><td>93%</td></tr>
+                        <tr><td>Nb_Var_03</td><td>Kd=2.1</td><td>71&deg;</td><td>97%</td></tr>
+                        <tr><td>Nb_Var_04</td><td><span class="badge badge-warn">Kd=185</span></td><td>55&deg;</td><td>87%</td></tr>
+                        <tr><td>Nb_Var_05</td><td><span class="badge badge-fail">Kd=340</span></td><td>48&deg;</td><td>72%</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div class="code-box">
+                    <div class="code-head">
+                      <span>Reproduce Locally (PowerShell 5.1 / Bash)</span>
+                      <button type="button" class="btn btn-sm" data-copy-target="cmd-msa">Copy Command</button>
+                    </div>
+                    <pre class="code-pre" id="cmd-msa">seqclone msa src/seqclone/samples/sample_msa_vhh.fasta --svg ./output/vhh_espript.svg --title "VHH Panel"</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 2: Antibody & Tree -->
+            <div class="scene-panel" role="tabpanel" id="panel-antibody" aria-labelledby="tab-antibody" hidden>
+              <div class="scene-grid">
+                <div class="plate-wrap">
+                  <div class="plate-header">
+                    <span>STUDIO CAPTURE 02 &middot; ANTIBODY &amp; TREE</span>
+                    <span>assets/studio-antibody-humanization.png</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="plate-trigger"
+                    data-lightbox-src="assets/studio-antibody-humanization.png"
+                    data-lightbox-title="02 &mdash; Commercial-Safe IMGT Antibody Numbering, 3-Tier Foote-Winter Humanization Advisor &amp; NJ Phylogram"
+                    aria-label="Inspect full-resolution Antibody and Tree capture"
+                  >
+                    <img
+                      class="plate-img"
+                      src="assets/studio-antibody-humanization.png"
+                      width="1440"
+                      height="900"
+                      alt="SeqClone Studio Antibody and Tree view showing IMGT numbering for Cetuximab VH against IGHV6-1*01, 3-tier humanization cards, and 50x Bootstrap Neighbor-Joining controls"
+                    />
+                  </button>
+                  <div class="plate-caption">
+                    <span>VH &middot; IMGT &middot; Target IGHV6-1*01 (WT 60%) &middot; 5 Vernier sites &middot; 50&times; Bootstrap NJ</span>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      data-lightbox-src="assets/studio-antibody-humanization.png"
+                      data-lightbox-title="02 &mdash; Commercial-Safe IMGT Antibody Numbering, 3-Tier Foote-Winter Humanization Advisor &amp; NJ Phylogram"
+                    >
+                      Inspect Full-Res Capture
+                    </button>
+                  </div>
+                </div>
+
+                <div class="scene-meta">
+                  <h3 class="scene-heading">IMGT Antibody Numbering, 3-Tier Humanization &amp; NJ Phylogram</h3>
+                  <p class="scene-desc">
+                    Clean-room MIT IMGT/Chothia/Kabat numbering with pure-MIT germline PSSM scoring, Foote&ndash;Winter Vernier back-mutation protection, FigMOL 3D annotation export, and vectorized 50&times; Bootstrap NJ trees.
+                  </p>
+
+                  <div class="stat-grid">
+                    <div class="stat-box">
+                      <div class="stat-k">Germline &amp; PSSM</div>
+                      <div class="stat-v">IGHV6-1*01 (60%) &middot; +2.186</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">CDR1 (26&ndash;33, 8 aa)</div>
+                      <div class="stat-v">GFSLTNYG</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">CDR2 (51&ndash;57, 7 aa)</div>
+                      <div class="stat-v">IWSGGNT</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">CDR3 (96&ndash;108, 13 aa)</div>
+                      <div class="stat-v">ARALTYYDYEFAY</div>
+                    </div>
+                  </div>
+
+                  <div class="mini-table-wrap">
+                    <table class="mini-table" aria-label="Captured 3-tier humanization comparison">
+                      <thead>
+                        <tr>
+                          <th>Tier (Target IGHV6-1*01)</th>
+                          <th>Humanness</th>
+                          <th>Muts</th>
+                          <th>PSSM</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr><td>Conservative (Vernier-Preserved)</td><td>92.5% (+32.5%)</td><td>26</td><td>+2.864</td></tr>
+                        <tr><td>Balanced (Recommended Clinical)</td><td>96.2% (+36.2%)</td><td>29</td><td>+2.846</td></tr>
+                        <tr><td>Aggressive (Max-Humanness)</td><td><span class="badge badge-warn">100% (+40%)</span></td><td>32</td><td>+2.852</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div class="code-box">
+                    <div class="code-head">
+                      <span>Reproduce Locally (PowerShell 5.1 / Bash)</span>
+                      <button type="button" class="btn btn-sm" data-copy-target="cmd-antibody">Copy Command</button>
+                    </div>
+                    <pre class="code-pre" id="cmd-antibody">seqclone humanize QVQLKQSGPGLVQPSQSLSITCTVSGFSLTNYGVHWVRQSPGKGLEWLGVIWSGGNTDYNTPFTSRLSINKDNSKSQVFFKMNSLQSNDTAIYYCARALTYYDYEFAYWGQGTLVTVSA --name Cetuximab_VH --out-dir ./output</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 3: Batch Cloning & Primers -->
+            <div class="scene-panel" role="tabpanel" id="panel-cloning" aria-labelledby="tab-cloning" hidden>
+              <div class="scene-grid">
+                <div class="plate-wrap">
+                  <div class="plate-header">
+                    <span>STUDIO CAPTURE 03 &middot; BATCH CLONING &amp; PRIMERS</span>
+                    <span>assets/studio-batch-cloning.png</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="plate-trigger"
+                    data-lightbox-src="assets/studio-batch-cloning.png"
+                    data-lightbox-title="03 &mdash; 96/384 Batch Cloning, Circular Plasmid Map SVG &amp; Clean-Room MIT SantaLucia Primers"
+                    aria-label="Inspect full-resolution Batch Cloning capture"
+                  >
+                    <img
+                      class="plate-img"
+                      src="assets/studio-batch-cloning.png"
+                      width="1440"
+                      height="900"
+                      alt="SeqClone Studio Batch Cloning view showing 6 ORF-verified constructs in pET-28a(+) Golden Gate BsaI, circular 5,343 bp plasmid map SVG, and SantaLucia joint primers"
+                    />
+                  </button>
+                  <div class="plate-caption">
+                    <span>Cloned 6 constructs &middot; All ORF Verified: PASS &middot; pET-28a(+) Golden Gate (BsaI) &middot; C-His6</span>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      data-lightbox-src="assets/studio-batch-cloning.png"
+                      data-lightbox-title="03 &mdash; 96/384 Batch Cloning, Circular Plasmid Map SVG &amp; Clean-Room MIT SantaLucia Primers"
+                    >
+                      Inspect Full-Res Capture
+                    </button>
+                  </div>
+                </div>
+
+                <div class="scene-meta">
+                  <h3 class="scene-heading">96/384 Batch Cloning, Plasmid Map &amp; MIT SantaLucia Primers</h3>
+                  <p class="scene-desc">
+                    Multi-host CAI codon optimization, internal restriction-site removal, overhang-anchored Golden Gate/Gibson ligation with physical ORF re-translation verification, GenBank export, and clean-room SantaLucia (2004) primers.
+                  </p>
+
+                  <div class="stat-grid">
+                    <div class="stat-box">
+                      <div class="stat-k">Selected Plasmid</div>
+                      <div class="stat-v">5,343 bp &middot; ORF Verified</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">Joint Primer Match</div>
+                      <div class="stat-v">&Delta;Tm 0.37&deg;C &middot; 3' Het &Delta;G 0</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">Fwd (58.67&deg;C &middot; 3'&Delta;G -3.19)</div>
+                      <div class="stat-v">AAGGTCTCACATGGGCGAAGTGCAACTGG</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">Rev (58.3&deg;C &middot; 3'&Delta;G -2.7)</div>
+                      <div class="stat-v">AAGGTCTCACTTAGTGATGGTGATGGTGATGG</div>
+                    </div>
+                  </div>
+
+                  <div class="mini-table-wrap">
+                    <table class="mini-table" aria-label="Captured batch cloning table rows">
+                      <thead>
+                        <tr>
+                          <th>Construct</th>
+                          <th>CDS bp</th>
+                          <th>GC%</th>
+                          <th>CAI</th>
+                          <th>Tm (&deg;C)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr><td>FigMOL_Rank01_EGFR_Binder</td><td>393</td><td>55.7%</td><td>0.908</td><td>58.67 / 58.3</td></tr>
+                        <tr><td>FigMOL_Rank02_EGFR_Binder</td><td>393</td><td>55.7%</td><td>0.912</td><td>58.67 / 58.3</td></tr>
+                        <tr><td>FigMOL_Rank03_DeNovo_Miniprotein</td><td>237</td><td>55.3%</td><td>0.801</td><td>58.52 / 58.3</td></tr>
+                        <tr><td>FigMOL_Rank04_DeNovo_Miniprotein</td><td>237</td><td>54.9%</td><td>0.831</td><td>58.52 / 58.3</td></tr>
+                        <tr><td>FigMOL_Rank05_PDL1_Binder</td><td>189</td><td>51.9%</td><td>0.812</td><td>60.38 / 58.3</td></tr>
+                        <tr><td>FigMOL_Rank06_PDL1_Binder</td><td>189</td><td>52.4%</td><td>0.812</td><td>60.38 / 58.3</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div class="code-box">
+                    <div class="code-head">
+                      <span>Reproduce Locally (PowerShell 5.1 / Bash)</span>
+                      <button type="button" class="btn btn-sm" data-copy-target="cmd-cloning">Copy Command</button>
+                    </div>
+                    <pre class="code-pre" id="cmd-cloning">seqclone clone-batch src/seqclone/samples/sample_binders_12.fasta --out-dir ./output --host e_coli --vector pET28a_gg --assembly golden_gate_bsai --tag c_his6 --vendor twist</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 4: Sanger 96-Well QC -->
+            <div class="scene-panel" role="tabpanel" id="panel-sanger" aria-labelledby="tab-sanger" hidden>
+              <div class="scene-grid">
+                <div class="plate-wrap">
+                  <div class="plate-header">
+                    <span>STUDIO CAPTURE 04 &middot; SANGER 96-WELL QC</span>
+                    <span>assets/studio-sanger-qc.png</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="plate-trigger"
+                    data-lightbox-src="assets/studio-sanger-qc.png"
+                    data-lightbox-title="04 &mdash; 96/384-Well Sanger Clone Verification QC (.ab1 / FASTQ / FASTA) &amp; Heatmap SVG"
+                    aria-label="Inspect full-resolution Sanger 96-Well QC capture"
+                  >
+                    <img
+                      class="plate-img"
+                      src="assets/studio-sanger-qc.png"
+                      width="1440"
+                      height="900"
+                      alt="SeqClone Studio Sanger 96-well clone verification QC report showing 50% usable pass rate across 8 wells A1 to A8, cherry-pick list, IMGT mutation calls, and plate heatmap SVG"
+                    />
+                  </button>
+                  <div class="plate-caption">
+                    <span>VHH_Sanger_Demo_96 &middot; Usable: 4/8 (50.0%) &middot; 3/6 constructs ready for expression</span>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      data-lightbox-src="assets/studio-sanger-qc.png"
+                      data-lightbox-title="04 &mdash; 96/384-Well Sanger Clone Verification QC (.ab1 / FASTQ / FASTA) &amp; Heatmap SVG"
+                    >
+                      Inspect Full-Res Capture
+                    </button>
+                  </div>
+                </div>
+
+                <div class="scene-meta">
+                  <h3 class="scene-heading">96/384-Well Sanger <code>.ab1</code> Clone Verification QC</h3>
+                  <p class="scene-desc">
+                    Clean-room MIT ABIF <code>.ab1</code> chromatogram parser with Mott 5'/3' Phred quality trimming, IMGT-annotated mutation calling, automated cherry-pick ranking, and vector 96/384-well QC heatmap SVG export.
+                  </p>
+
+                  <div class="stat-grid">
+                    <div class="stat-box">
+                      <div class="stat-k">Usable Pass Rate</div>
+                      <div class="stat-v">50% (4/8 clones &middot; 3/6)</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">Exact / Silent</div>
+                      <div class="stat-v">PASS Exact: 3 &middot; Silent: 1</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">Missense / FS-Stop</div>
+                      <div class="stat-v">Missense: 1 &middot; FS/Stop: 2</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">Incomplete Coverage</div>
+                      <div class="stat-v">Incomplete: 1 (Well A6)</div>
+                    </div>
+                  </div>
+
+                  <div class="mini-table-wrap">
+                    <table class="mini-table" aria-label="Captured 8-well Sanger QC table">
+                      <thead>
+                        <tr>
+                          <th>Well</th>
+                          <th>Construct</th>
+                          <th>Status</th>
+                          <th>Mutations / Notes</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr><td>A1</td><td>VHH_Lead_01</td><td><span class="badge">PASS_EXACT</span></td><td>Exact 100% ORF (29.8% dual)</td></tr>
+                        <tr><td>A2</td><td>VHH_Lead_01</td><td><span class="badge">SILENT_MUTATION</span></td><td>p.G10= (GGT&gt;GGA)</td></tr>
+                        <tr><td>A3</td><td>VHH_Lead_02</td><td><span class="badge badge-warn">MISSENSE_MUTATION</span></td><td>CDR3 p.G102D (IMGT 110)</td></tr>
+                        <tr><td>A4</td><td>VHH_Lead_03</td><td><span class="badge badge-fail">FRAMESHIFT_OR_NONSENSE</span></td><td>FR2 p.fs@47 (IMGT 52, c.139delT)</td></tr>
+                        <tr><td>A5</td><td>VHH_Lead_04</td><td><span class="badge badge-fail">FRAMESHIFT_OR_NONSENSE</span></td><td>FR2 p.R45* (IMGT 50)</td></tr>
+                        <tr><td>A6</td><td>VHH_Lead_05</td><td><span class="badge badge-warn">INCOMPLETE_COVERAGE</span></td><td>65% &middot; Uncovered bp: 241-369</td></tr>
+                        <tr><td>A7</td><td>VHH_Lead_06</td><td><span class="badge">PASS_EXACT</span></td><td>Exact 100% ORF</td></tr>
+                        <tr><td>A8</td><td>VHH_Lead_02</td><td><span class="badge">PASS_EXACT</span></td><td>Exact 100% ORF (29.8% dual)</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div class="code-box">
+                    <div class="code-head">
+                      <span>Reproduce Locally (PowerShell 5.1 / Bash)</span>
+                      <button type="button" class="btn btn-sm" data-copy-target="cmd-sanger">Copy Command</button>
+                    </div>
+                    <pre class="code-pre" id="cmd-sanger">seqclone verify-clones ./sanger_reads --expected ./expected_orfs.fasta --out-dir ./output --stem sanger_qc --q-cutoff 20</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 5: Plate & Order -->
+            <div class="scene-panel" role="tabpanel" id="panel-plate" aria-labelledby="tab-plate" hidden>
+              <div class="scene-grid">
+                <div class="plate-wrap">
+                  <div class="plate-header">
+                    <span>STUDIO CAPTURE 05 &middot; 96/384 PLATE &amp; ORDER</span>
+                    <span>assets/studio-plate-order.png</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="plate-trigger"
+                    data-lightbox-src="assets/studio-plate-order.png"
+                    data-lightbox-title="05 &mdash; 96/384 Multi-Plate Layout &amp; Twist Bioscience / IDT Compliant Order Engine"
+                    aria-label="Inspect full-resolution Plate and Order capture"
+                  >
+                    <img
+                      class="plate-img"
+                      src="assets/studio-plate-order.png"
+                      width="1440"
+                      height="900"
+                      alt="SeqClone Studio Plate and Order view showing 96-well row-major Plate_01 with 5 STANDARD wells, 1 COMPLEX well A3, 0 RISK, and Well A1 details"
+                    />
+                  </button>
+                  <div class="plate-caption">
+                    <span>96-Well Plate &middot; Row-major (A1&ndash;A12) &middot; Twist Bioscience CSV &middot; Plate_01</span>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      data-lightbox-src="assets/studio-plate-order.png"
+                      data-lightbox-title="05 &mdash; 96/384 Multi-Plate Layout &amp; Twist Bioscience / IDT Compliant Order Engine"
+                    >
+                      Inspect Full-Res Capture
+                    </button>
+                  </div>
+                </div>
+
+                <div class="scene-meta">
+                  <h3 class="scene-heading">96/384-Well Twist Bioscience &amp; IDT Plate Ordering</h3>
+                  <p class="scene-desc">
+                    Deterministic synthesis complexity pre-screen with strict ORF/risk gating, spreadsheet formula-injection neutralization, AssayLink Plate Map JSON export, and opt-in OAuth pre-checks hard-blocked under <code>--offline</code>.
+                  </p>
+
+                  <div class="stat-grid">
+                    <div class="stat-box">
+                      <div class="stat-k">Complexity Tiers</div>
+                      <div class="stat-v">STANDARD: 5 &middot; COMPLEX: 1 &middot; RISK: 0</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">Selected Well</div>
+                      <div class="stat-v">Plate_01 &middot; Well A1 (STANDARD)</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">CDS / Order Length</div>
+                      <div class="stat-v">CDS: 393 bp &middot; Order: 419 bp</div>
+                    </div>
+                    <div class="stat-box">
+                      <div class="stat-k">Well A1 Metrics</div>
+                      <div class="stat-v">GC%: 54.9% &middot; CAI: 0.908</div>
+                    </div>
+                  </div>
+
+                  <div class="mini-table-wrap">
+                    <table class="mini-table" aria-label="Captured Plate_01 layout summary">
+                      <thead>
+                        <tr>
+                          <th>Field</th>
+                          <th>Observed Studio Value</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr><td>Well A1 Construct</td><td>FigMOL_Rank01_EGFR_Binder_score_0.892_iptm_0.88</td></tr>
+                        <tr><td>Occupied Wells</td><td>A1, A2, A4, A5, A6 (STANDARD) &middot; <span class="badge badge-warn">A3 (COMPLEX)</span></td></tr>
+                        <tr><td>Exports</td><td>TWIST CSV &middot; AssayLink Plate Map JSON</td></tr>
+                        <tr><td>Live OAuth Pre-Check</td><td>Opt-in runtime Bearer token (never stored; blocked by --offline)</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div class="code-box">
+                    <div class="code-head">
+                      <span>Reproduce Locally (PowerShell 5.1 / Bash)</span>
+                      <button type="button" class="btn btn-sm" data-copy-target="cmd-plate">Copy Command</button>
+                    </div>
+                    <pre class="code-pre" id="cmd-plate">seqclone clone-batch src/seqclone/samples/sample_binders_12.fasta --out-dir ./output --stem Plate_01 --vendor twist --plate-format 96 --fill-order row --offline</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="install" aria-labelledby="install-heading">
+        <div class="container">
+          <div class="section-head">
+            <h2 class="section-title" id="install-heading">Release v0.2.0 &amp; Source Installation</h2>
+            <span class="section-meta">Python 3.11&ndash;3.13 &middot; Prebuilt wheel (zero Node.js) or source build</span>
+          </div>
+
+          <div class="alert-amber" role="alert" style="margin-bottom: 18px;">
+            <div class="alert-amber-title">PyPI Package Name Collision &mdash; Do NOT Run <code>pip install seqclone</code></div>
+            <div>
+              <code>https://pypi.org/project/seqclone/</code> currently belongs to an unrelated third-party project (<code>bramantebio/seqclone</code>). Always install <code>cihebiyql/seqclone</code> from the verified <a href="https://github.com/cihebiyql/seqclone/releases/tag/v0.2.0" rel="noopener">GitHub Release v0.2.0</a> prebuilt wheel (which bundles <code>src/seqclone/static_ui/</code> so zero Node.js is required at runtime) or build from source below.
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <h3>Prebuilt Wheel (v0.2.0) or Source Build</h3>
+              <p>Install the verified wheel from <a href="https://github.com/cihebiyql/seqclone/releases/tag/v0.2.0" rel="noopener">GitHub Release v0.2.0</a>, or build from source using separate lines for Windows PowerShell 5.1, PowerShell 7+, Bash, and zsh (zero <code>&amp;&amp;</code> chaining).</p>
+              <div class="code-box" style="margin-bottom: 12px;">
+                <div class="code-head">
+                  <span>Option A &mdash; GitHub Release v0.2.0 Prebuilt Wheel</span>
+                  <button type="button" class="btn btn-sm" data-copy-target="cmd-wheel">Copy Commands</button>
+                </div>
+                <pre class="code-pre" id="cmd-wheel"># Download seqclone-0.2.0-py3-none-any.whl from Releases v0.2.0
+pip install ./seqclone-0.2.0-py3-none-any.whl
+seqclone version
+seqclone open --offline</pre>
+              </div>
+              <div class="code-box">
+                <div class="code-head">
+                  <span>Option B &mdash; Source Install &amp; Offline Studio Launch</span>
+                  <button type="button" class="btn btn-sm" data-copy-target="cmd-install">Copy Commands</button>
+                </div>
+                <pre class="code-pre" id="cmd-install">git clone https://github.com/cihebiyql/seqclone.git
+cd seqclone
+cd web
+npm ci
+npm run build
+cd ..
+pip install -e ".[dev]"
+seqclone open --offline</pre>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>One-Click MCP Client Setup</h3>
+              <p>Register SeqClone's 8-tool standard stdio MCP server in Claude Code, Cursor, or WorkBuddy with automatic timestamped config backup.</p>
+              <div class="code-box">
+                <div class="code-head">
+                  <span>MCP Registration (Dry-Run Supported)</span>
+                  <button type="button" class="btn btn-sm" data-copy-target="cmd-mcp">Copy Commands</button>
+                </div>
+                <pre class="code-pre" id="cmd-mcp">seqclone mcp install claude --dry-run
+seqclone mcp install claude
+seqclone mcp install cursor
+seqclone mcp install workbuddy</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="reference" aria-labelledby="reference-heading">
+        <div class="container">
+          <div class="section-head">
+            <h2 class="section-title" id="reference-heading">14 CLI Subcommands &amp; 8 MCP Tools</h2>
+            <span class="section-meta">Verified against seqclone CLI &amp; seqclone-mcp</span>
+          </div>
+
+          <div class="two-col">
+            <div class="ref-table-wrap">
+              <table class="ref-table" aria-label="14 SeqClone CLI subcommands">
+                <thead>
+                  <tr>
+                    <th>CLI Subcommand (14)</th>
+                    <th>Function</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>seqclone version</code></td><td>Print SeqClone version and MIT zero-GPL compliance mode</td></tr>
+                  <tr><td><code>seqclone open</code></td><td>Launch loopback Web Studio on <code>127.0.0.1:8766</code> (supports <code>--offline</code>)</td></tr>
+                  <tr><td><code>seqclone msa</code></td><td>Parse FASTA/A3M/Stockholm/Clustal MSA and export ESPript vector SVG</td></tr>
+                  <tr><td><code>seqclone antibody</code></td><td>Commercial-safe VH/VL/VHH numbering (IMGT CC BY-4.0 / Chothia / Kabat)</td></tr>
+                  <tr><td><code>seqclone humanize</code></td><td>3-tier Foote&ndash;Winter Vernier humanization advisor &amp; cloning FASTA</td></tr>
+                  <tr><td><code>seqclone phylo</code></td><td>Vectorized NJ/UPGMA phylogram with Bootstrap &amp; wet-lab heatmap (<code>.nwk</code> + <code>.svg</code>)</td></tr>
+                  <tr><td><code>seqclone primers</code></td><td>Clean-room MIT SantaLucia (2004) / Owczarzy (2008) primer designer</td></tr>
+                  <tr><td><code>seqclone clone-batch</code></td><td>96/384 batch codon optimization, assembly, ORF verification &amp; Twist/IDT CSV</td></tr>
+                  <tr><td><code>seqclone assemble-multipart</code></td><td>3&ndash;6 part Potapov Golden Gate or Gibson seamless assembly &amp; GenBank</td></tr>
+                  <tr><td><code>seqclone order-plate</code></td><td>Screen coding DNA FASTA and export 96/384-well Twist/IDT CSV &amp; Plate Map JSON</td></tr>
+                  <tr><td><code>seqclone verify-clones</code></td><td>Verify Sanger <code>.ab1</code>/FASTQ/FASTA reads against expected ORFs (CSV + SVG + JSON)</td></tr>
+                  <tr><td><code>seqclone export-figmol-annotations</code></td><td>Export SeqClone &rarr; FigMOL 3D residue annotation bundle (<code>.json</code> + <code>.csv</code>)</td></tr>
+                  <tr><td><code>seqclone mcp serve</code></td><td>Run standard MCP server (<code>stdio</code> default or loopback <code>streamable-http</code>)</td></tr>
+                  <tr><td><code>seqclone mcp install</code></td><td>Auto-configure WorkBuddy, Claude Code, or Cursor (with <code>--dry-run</code>)</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="ref-table-wrap">
+              <table class="ref-table" aria-label="8 SeqClone MCP tools">
+                <thead>
+                  <tr>
+                    <th>MCP Tool (8)</th>
+                    <th>Agent Capability</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>analyze_msa</code></td><td>Parse multi-format MSA text/file and optionally emit publication ESPript vector SVG</td></tr>
+                  <tr><td><code>number_antibody</code></td><td>Number VH/VL/VHH under <code>imgt</code>, <code>chothia</code>, or <code>kabat</code> (zero AntPack/RIOT)</td></tr>
+                  <tr><td><code>humanize_antibody</code></td><td>Generate 3-tier Vernier humanization variants with germline PSSM &amp; cloning FASTA</td></tr>
+                  <tr><td><code>design_primers</code></td><td>Design PCR / Golden Gate / Gibson primers via clean-room SantaLucia thermodynamics</td></tr>
+                  <tr><td><code>batch_clone_and_plate</code></td><td>Run 96/384 batch cloning, ORF verification, Twist/IDT CSV &amp; Plate Map JSON export</td></tr>
+                  <tr><td><code>assemble_multipart</code></td><td>Design 3&ndash;6 part Potapov Golden Gate or Gibson construct with GenBank + JSON report</td></tr>
+                  <tr><td><code>verify_sanger_clones</code></td><td>Verify Sanger <code>.ab1</code>/FASTQ/FASTA/JSON reads with Mott trimming &amp; QC SVG/CSV/JSON</td></tr>
+                  <tr><td><code>figmol_deep_link</code></td><td>Generate FigMOL Studio 3D focus deep link &amp; equivalent MCP call for <code>(chain, res)</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="privacy-cite" aria-labelledby="privacy-heading">
+        <div class="container">
+          <div class="section-head">
+            <h2 class="section-title" id="privacy-heading">Privacy, License Compliance &amp; Citation</h2>
+            <span class="section-meta">MIT License &middot; CITATION.cff aligned</span>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <h3>Local-First Security &amp; OAuth / <code>--offline</code> Boundary</h3>
+              <ul class="kv-list">
+                <li><strong>Loopback Server Isolation:</strong> FastAPI binds strictly to <code>127.0.0.1</code> with <code>TrustedHostMiddleware</code>, empty CORS allowlist, constant-time header-only <code>X-SeqClone-Token</code> auth, and per-tab <code>X-SeqClone-Session</code> state isolation.</li>
+                <li><strong>Optional OAuth &amp; Air-Gap Guard:</strong> All sequence and cloning computation runs locally. Outbound requests occur <em>only</em> if a user explicitly runs a live Twist/IDT complexity pre-check with a runtime-supplied Bearer token (never persisted to disk), and are hard-blocked under <code>--offline</code> or <code>SEQCLONE_OFFLINE=1</code>.</li>
+                <li><strong>Clean-Room Zero-GPL CI Gate:</strong> Every commit runs <code>packaging/collect_third_party_notices.py --check</code> enforcing zero GPL/AGPL/non-commercial Python or npm packages (strictly excluding <code>primer3</code>, <code>AntPack</code>, and <code>RIOT</code>).</li>
+                <li><strong>Hardened Parsers &amp; Exports:</strong> Pre-<code>stat</code> UNC/device path blocking, XXE-hardened read-only SnapGene <code>.dna</code> TLV import, and formula-neutralized order CSV cells.</li>
+              </ul>
+            </div>
+
+            <div class="card">
+              <h3>MIT License &amp; BibTeX Citation</h3>
+              <p>
+                Released under the <a href="https://github.com/cihebiyql/seqclone/blob/main/LICENSE" rel="noopener">MIT License</a>. Third-party attributions are tracked in <a href="https://github.com/cihebiyql/seqclone/blob/main/THIRD_PARTY_NOTICES.md" rel="noopener">THIRD_PARTY_NOTICES.md</a>; BibTeX matches <a href="https://github.com/cihebiyql/seqclone/blob/main/CITATION.cff" rel="noopener">CITATION.cff</a> verbatim.
+              </p>
+              <div class="code-box">
+                <div class="code-head">
+                  <span>BibTeX (Synced with CITATION.cff)</span>
+                  <button type="button" class="btn btn-sm" data-copy-target="bibtex-entry">Copy BibTeX</button>
+                </div>
+                <pre class="code-pre" id="bibtex-entry">@software{yu2026seqclone,
+  author  = {Yu, Qiule},
+  title   = {{SeqClone: Open-Source Local-First MSA, ESPript, Antibody Numbering, and 96/384-Well Batch Cloning Workbench}},
+  version = {0.2.0},
+  year    = {2026},
+  url     = {https://github.com/cihebiyql/seqclone},
+  license = {MIT}
+}</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-grid">
+          <div>
+            <div class="footer-col-title">SeqClone &middot; Local-First Suite</div>
+            <p style="margin: 0; font-size: 12.5px; color: var(--ink-muted);">
+              Static showcase for SeqClone v0.2.0. Full sequence analysis, antibody humanization, cloning, and Sanger QC execute locally on <code>127.0.0.1</code>. Explore all 4 tools on the <a href="https://bio.xueguo.us/" rel="noopener">FigMOL Suite Portal</a>.
+            </p>
+          </div>
+
+          <div>
+            <div class="footer-col-title">FigMOL</div>
+            <ul class="footer-links">
+              <li><a href="https://cihebiyql.github.io/figmol/">Project Showcase</a></li>
+              <li><a href="https://github.com/cihebiyql/figmol" rel="noopener">GitHub Repository</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <div class="footer-col-title">SeqClone</div>
+            <ul class="footer-links">
+              <li><a href="https://cihebiyql.github.io/seqclone/" aria-current="page">Project Showcase</a></li>
+              <li><a href="https://github.com/cihebiyql/seqclone" rel="noopener">GitHub Repository</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <div class="footer-col-title">FigDock</div>
+            <ul class="footer-links">
+              <li><a href="https://cihebiyql.github.io/figdock/">Project Showcase</a></li>
+              <li><a href="https://github.com/cihebiyql/figdock" rel="noopener">GitHub Repository</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <div class="footer-col-title">AssayLink</div>
+            <ul class="footer-links">
+              <li><a href="https://cihebiyql.github.io/assaylink/">Project Showcase</a></li>
+              <li><a href="https://github.com/cihebiyql/assaylink" rel="noopener">GitHub Repository</a></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="footer-bottom">
+          <span>MIT License &middot; &copy; 2026 Qiule Yu &middot; Zero GPL / AGPL / Non-Commercial Dependencies</span>
+          <span>
+            <a href="llms.txt">llms.txt</a> &middot;
+            <a href="sitemap.xml">sitemap.xml</a> &middot;
+            <a href="robots.txt">robots.txt</a> &middot;
+            <a href="https://github.com/cihebiyql/seqclone/blob/main/SECURITY.md" rel="noopener">SECURITY.md</a>
+          </span>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Single-layer Lightbox Modal -->
+    <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-title" hidden>
+      <div class="lightbox-dialog">
+        <div class="lightbox-header">
+          <div class="lightbox-title" id="lightbox-title">Studio Capture</div>
+          <button type="button" class="btn btn-sm" id="lightbox-close">Close</button>
+        </div>
+        <div class="lightbox-body">
+          <img id="lightbox-img" src="assets/studio-msa-espript.png" width="1440" height="900" alt="Full-resolution SeqClone Studio capture" />
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var root = document.documentElement;
+        var themeBtn = document.getElementById("theme-toggle");
+
+        function applyThemeLabel() {
+          if (!themeBtn) return;
+          var dark = root.getAttribute("data-theme") === "dark";
+          themeBtn.textContent = dark ? "Light" : "Dark";
+          themeBtn.setAttribute("aria-pressed", dark ? "true" : "false");
+        }
+
+        applyThemeLabel();
+
+        if (themeBtn) {
+          themeBtn.addEventListener("click", function () {
+            var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+            root.setAttribute("data-theme", next);
+            try {
+              localStorage.setItem("seqclone-site-theme", next);
+            } catch (e) {}
+            applyThemeLabel();
+          });
+        }
+
+        var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"][data-scene]'));
+        var panels = Array.prototype.slice.call(document.querySelectorAll('[role="tabpanel"]'));
+
+        function activateTab(tab, focusTab) {
+          var targetId = tab.getAttribute("aria-controls");
+          tabs.forEach(function (t) {
+            var active = t === tab;
+            t.setAttribute("aria-selected", active ? "true" : "false");
+            t.setAttribute("tabindex", active ? "0" : "-1");
+          });
+          panels.forEach(function (p) {
+            p.hidden = p.id !== targetId;
+          });
+          if (focusTab) tab.focus();
+        }
+
+        tabs.forEach(function (tab, idx) {
+          tab.addEventListener("click", function () {
+            activateTab(tab, false);
+          });
+          tab.addEventListener("keydown", function (ev) {
+            var nextIdx = -1;
+            if (ev.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+            else if (ev.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+            else if (ev.key === "Home") nextIdx = 0;
+            else if (ev.key === "End") nextIdx = tabs.length - 1;
+            if (nextIdx >= 0) {
+              ev.preventDefault();
+              activateTab(tabs[nextIdx], true);
+            }
+          });
+        });
+
+        var lightbox = document.getElementById("lightbox");
+        var lightboxImg = document.getElementById("lightbox-img");
+        var lightboxTitle = document.getElementById("lightbox-title");
+        var lightboxClose = document.getElementById("lightbox-close");
+        var lastTrigger = null;
+
+        function openLightbox(src, title, trigger) {
+          if (!lightbox || !lightboxImg || !lightboxTitle) return;
+          lastTrigger = trigger || null;
+          lightboxImg.src = src;
+          lightboxImg.alt = title;
+          lightboxTitle.textContent = title;
+          lightbox.hidden = false;
+          if (lightboxClose) lightboxClose.focus();
+        }
+
+        function closeLightbox() {
+          if (!lightbox || lightbox.hidden) return;
+          lightbox.hidden = true;
+          if (lastTrigger && typeof lastTrigger.focus === "function") {
+            lastTrigger.focus();
+          }
+        }
+
+        Array.prototype.slice.call(document.querySelectorAll("[data-lightbox-src]")).forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var src = btn.getAttribute("data-lightbox-src");
+            var title = btn.getAttribute("data-lightbox-title") || "SeqClone Studio Capture";
+            if (src) openLightbox(src, title, btn);
+          });
+        });
+
+        if (lightboxClose) {
+          lightboxClose.addEventListener("click", closeLightbox);
+        }
+
+        if (lightbox) {
+          lightbox.addEventListener("click", function (ev) {
+            if (ev.target === lightbox) closeLightbox();
+          });
+        }
+
+        document.addEventListener("keydown", function (ev) {
+          if (ev.key === "Escape") closeLightbox();
+        });
+
+        function copyText(text, btn) {
+          var original = btn.textContent;
+          function done() {
+            btn.textContent = "Copied";
+            window.setTimeout(function () {
+              btn.textContent = original;
+            }, 1500);
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done, function () {
+              fallbackCopy(text, done);
+            });
+          } else {
+            fallbackCopy(text, done);
+          }
+        }
+
+        function fallbackCopy(text, cb) {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand("copy");
+          } catch (e) {}
+          document.body.removeChild(ta);
+          cb();
+        }
+
+        Array.prototype.slice.call(document.querySelectorAll("[data-copy-target]")).forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = btn.getAttribute("data-copy-target");
+            var el = id ? document.getElementById(id) : null;
+            if (el) copyText(el.textContent || "", btn);
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>
