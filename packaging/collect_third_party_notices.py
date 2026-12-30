@@ -5,15 +5,20 @@ Enforces `packaging/license_ci_policy.json` across:
      and installed distributions in the active Python environment (`importlib.metadata`).
   2. ALL frontend npm dependencies in `web/package-lock.json` and `web/node_modules/`
      (including `dev: true` and `@types/*` — zero GPL/AGPL/NC/NO-LICENSE bypass).
-  3. Full source & web static IP/patent guards across `src/`, `web/src/`, and `packaging/`
-     with blocked imports derived dynamically from `license_ci_policy.json`.
-  4. Exact synchronization of `THIRD_PARTY_NOTICES.md` using deterministic specifiers,
-     canonical licenses, and official homepage URLs for Python runtime packages.
+  3. Full source, AST dynamic-import, and shipped static_ui bundle IP/patent guards across
+     `src/`, `web/src/`, `packaging/`, and `src/seqclone/static_ui/assets/` with blocked
+     imports and data/patent guards derived dynamically from `license_ci_policy.json`.
+  4. Exact cryptographic SHA-256 verification of canonical FSF GCC-exception-3.1, LGPL-2.1,
+     LGPL-3.0, and LGPLv3-accompanied GPL-3.0 texts (zero blind truncation cap).
+  5. Cross-OS deterministic synchronization of `THIRD_PARTY_NOTICES.md` using declared
+     specifiers, canonical licenses, and official homepage URLs for Python runtime packages.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
+import hashlib
 import importlib.metadata as importlib_metadata
 import json
 import re
@@ -40,7 +45,8 @@ SHIPPED_DEV_NPM_PACKAGES = {
     "tailwindcss",
 }
 
-# Standard build/dev-only Python toolchains (still checked against blocked_packages_exact & version_floors)
+# Standard build/dev-only Python toolchains (still checked against blocked_packages_exact & version_floors,
+# and NEVER exempted for hard copyleft GPL/AGPL/SSPL or NonCommercial licenses)
 DEV_ONLY_PYTHON_TOOLS = {
     "pytest",
     "ruff",
@@ -59,6 +65,13 @@ DEV_ONLY_PYTHON_TOOLS = {
     "jaraco-context",
     "jaraco-functools",
     "more-itertools",
+    "secretstorage",
+    "jeepney",
+    "cryptography",
+    "cffi",
+    "pycparser",
+    "backports-tarfile",
+    "pywin32-ctypes",
     "nh3",
     "rfc3986",
     "id",
@@ -71,11 +84,13 @@ DEV_ONLY_PYTHON_TOOLS = {
     "wheel",
     "uv",
     "coverage",
+    "packaging",
+    "colorama",
 }
 
 # Deterministic canonical licenses and official homepage URLs for SeqClone's core Python runtime dependencies.
-# Live installed wheels are still audited against license_ci_policy.json on every run; these canonical values
-# prevent cross-OS / cross-Python-version THIRD_PARTY_NOTICES.md drift (e.g. Changelog URLs or wheel sub-licenses).
+# Live installed wheels are still strictly audited against license_ci_policy.json on every run; these canonical
+# values prevent cross-OS / cross-Python-version THIRD_PARTY_NOTICES.md drift (e.g. PyPI metadata churn).
 STATIC_PYTHON_LICENSES: dict[str, tuple[str, str]] = {
     "fastapi": ("MIT", "https://github.com/fastapi/fastapi"),
     "httpx": ("BSD-3-Clause", "https://github.com/encode/httpx"),
@@ -125,6 +140,7 @@ TROVE_TO_SPDX = {
     "License :: Public Domain": "CC0-1.0",
     "License :: CC0 1.0 Universal (CC0 1.0) Public Domain Dedication": "CC0-1.0",
     "License :: The Unlicense (Unlicense)": "Unlicense",
+    "License :: Other/Proprietary License": "Proprietary",
 }
 
 
@@ -187,7 +203,7 @@ def _canonicalize_single_token(token: str, green_aliases: dict[str, str] | None 
         return "UNKNOWN"
     base = re.split(r"\s+WITH\s+", raw, maxsplit=1, flags=re.IGNORECASE)[0].strip()
     up = base.upper()
-    if up in ("UNKNOWN", "NONE", "NOASSERTION", "UNLICENSED", "ALL RIGHTS RESERVED", "PROPRIETARY"):
+    if up in ("UNKNOWN", "NONE", "NOASSERTION", "UNLICENSED", "NO-LICENSE", "ALL RIGHTS RESERVED", "PROPRIETARY"):
         return up
     if "NON-COMMERCIAL" in up or "NONCOMMERCIAL" in up or "CC-BY-NC" in up or "CC BY-NC" in up:
         return "CC-BY-NC"
@@ -211,9 +227,28 @@ def _canonicalize_single_token(token: str, green_aliases: dict[str, str] | None 
         return "MIT-0"
     if up == "MIT-CMU" or "HPND" in up:
         return "MIT-CMU"
-    if up in ("APACHE 2.0", "APACHE-2.0", "APACHE LICENSE 2.0", "APACHE LICENSE, VERSION 2.0", "APACHE SOFTWARE LICENSE", "APACHE 2"):
+    if up in (
+        "APACHE 2.0",
+        "APACHE-2.0",
+        "APACHE LICENSE 2.0",
+        "APACHE LICENSE, VERSION 2.0",
+        "APACHE SOFTWARE LICENSE",
+        "APACHE 2",
+        "APACHE 2.0 LICENSE",
+    ):
         return "Apache-2.0"
-    if up in ("BSD-3-CLAUSE", "BSD 3-CLAUSE", "3-CLAUSE BSD", "BSD 3-CLAUSE LICENSE", "NEW BSD", "MODIFIED BSD", "BSD LICENSE", "BSD"):
+    if up in (
+        "BSD-3-CLAUSE",
+        "BSD 3-CLAUSE",
+        "3-CLAUSE BSD",
+        "BSD 3-CLAUSE LICENSE",
+        "NEW BSD",
+        "MODIFIED BSD",
+        "REVISED BSD",
+        "REVISED BSD LICENSE",
+        "BSD LICENSE",
+        "BSD",
+    ):
         return "BSD-3-Clause"
     if up in ("BSD-2-CLAUSE", "BSD 2-CLAUSE", "2-CLAUSE BSD", "SIMPLIFIED BSD"):
         return "BSD-2-Clause"
@@ -221,7 +256,7 @@ def _canonicalize_single_token(token: str, green_aliases: dict[str, str] | None 
         return "BSD-3-Clause-Clear"
     if up in ("0BSD", "BSD-0-CLAUSE"):
         return "0BSD"
-    if up in ("ISC", "ISC LICENSE", "ISC LICENSE (ISCL)"):
+    if up in ("ISC", "ISCL", "ISC LICENSE", "ISC LICENSE (ISCL)"):
         return "ISC"
     if up in ("MPL-2.0", "MPL 2.0", "MOZILLA PUBLIC LICENSE 2.0", "MOZILLA PUBLIC LICENSE 2.0 (MPL 2.0)"):
         return "MPL-2.0"
@@ -262,7 +297,7 @@ def _classify_atomic_license(
                 return "denied"
         elif pu in norm_up:
             return "denied"
-    if norm_up in ("UNKNOWN", "NOASSERTION", "NONE", "UNLICENSED"):
+    if norm_up in ("UNKNOWN", "NOASSERTION", "NONE", "UNLICENSED", "NO-LICENSE"):
         return "denied"
     return "unknown"
 
@@ -282,7 +317,7 @@ def _tokenize_spdx(expr: str) -> list[str]:
             continue
         j = i
         while j < n and expr[j] not in "()":
-            m = re.match(r"\s+(AND|OR)\s+", expr[j:], flags=re.IGNORECASE)
+            m = re.match(r"\s+(AND|OR)(?:\s+|$)", expr[j:], flags=re.IGNORECASE)
             if m and j > i:
                 break
             j += 1
@@ -299,7 +334,12 @@ def _tokenize_spdx(expr: str) -> list[str]:
 
 
 def evaluate_spdx_expression(expr: str, policy: dict[str, Any]) -> tuple[str, str]:
-    """Evaluate a compound SPDX expression against policy (`OR` -> best branch, `AND` -> worst branch)."""
+    """Evaluate a compound SPDX expression against policy (`OR` -> best branch, `AND` -> worst branch).
+
+    Strictly validates balanced parentheses, complete binary operators, and zero trailing unconsumed tokens
+    (while safely accepting parenthetical license aliases such as `Python Software Foundation License (BSD-like)`
+    under worst-case `AND` semantics).
+    """
     cleaned = (expr or "").strip()
     if not cleaned:
         return "denied", "NO-LICENSE"
@@ -316,46 +356,271 @@ def evaluate_spdx_expression(expr: str, policy: dict[str, Any]) -> tuple[str, st
     if not tokens:
         return "denied", "NO-LICENSE"
 
+    # Pre-check balanced parentheses (reject empty `()` or unmatched parens fail-closed)
+    depth = 0
+    for idx, tok in enumerate(tokens):
+        if tok == "(":
+            depth += 1
+            if idx + 1 < len(tokens) and tokens[idx + 1] == ")":
+                return "denied", f"MALFORMED-SPDX:{cleaned}"
+        elif tok == ")":
+            depth -= 1
+            if depth < 0:
+                return "denied", f"MALFORMED-SPDX:{cleaned}"
+    if depth != 0:
+        return "denied", f"MALFORMED-SPDX:{cleaned}"
+
     rank = {"green": 3, "yellow": 2, "unknown": 1, "denied": 0}
     pos = 0
+    syntax_error = False
 
     def parse_or() -> str:
-        nonlocal pos
+        nonlocal pos, syntax_error
         left = parse_and()
         while pos < len(tokens) and tokens[pos] == "OR":
             pos += 1
+            if pos >= len(tokens):
+                syntax_error = True
+                return "denied"
             right = parse_and()
             left = left if rank[left] >= rank[right] else right
         return left
 
     def parse_and() -> str:
-        nonlocal pos
+        nonlocal pos, syntax_error
         left = parse_atom()
         while pos < len(tokens) and tokens[pos] == "AND":
             pos += 1
+            if pos >= len(tokens):
+                syntax_error = True
+                return "denied"
             right = parse_atom()
             left = left if rank[left] <= rank[right] else right
         return left
 
     def parse_atom() -> str:
-        nonlocal pos
+        nonlocal pos, syntax_error
         if pos >= len(tokens):
+            syntax_error = True
             return "denied"
         tok = tokens[pos]
+        if tok in ("AND", "OR", ")"):
+            syntax_error = True
+            return "denied"
         if tok == "(":
             pos += 1
             val = parse_or()
             if pos < len(tokens) and tokens[pos] == ")":
                 pos += 1
-            return val
+                return val
+            syntax_error = True
+            return "denied"
         pos += 1
-        return _classify_atomic_license(tok, green_set, yellow_set, denied_patterns, green_aliases=green_aliases)
+        atom_tier = _classify_atomic_license(
+            tok, green_set, yellow_set, denied_patterns, green_aliases=green_aliases
+        )
+        # Allow a descriptive parenthetical qualifier directly attached to a license name
+        # (e.g. `Python Software Foundation License (BSD-like)`, `The MIT License (MIT)`, `ISC License (ISCL)`),
+        # evaluated strictly under worst-case AND so `MIT (GPL-3.0-only)` or `MIT (Proprietary)` ALWAYS fails closed!
+        if pos < len(tokens) and tokens[pos] == "(":
+            pos += 1
+            qual_tier = parse_or()
+            if pos < len(tokens) and tokens[pos] == ")":
+                pos += 1
+                return atom_tier if rank[atom_tier] <= rank[qual_tier] else qual_tier
+            syntax_error = True
+            return "denied"
+        return atom_tier
 
-    return parse_or(), cleaned
+    result = parse_or()
+    if syntax_error or pos != len(tokens):
+        return "denied", f"MALFORMED-SPDX:{cleaned}"
+    return result, cleaned
+
+
+_REDLINE_CLASSIFIER_PREFIXES = ("GPL", "AGPL", "SSPL", "PROPRIETARY", "NONCOMMERCIAL")
+
+
+def _is_redline_spdx(spdx: str) -> bool:
+    return spdx.upper().startswith(_REDLINE_CLASSIFIER_PREFIXES)
+
+
+_GCC_RUNTIME_EXCEPTION_BLOCK_RE = re.compile(
+    r"(?ims)^[ \t]*Name:\s*GCC\s+runtime\s+library\b[^\n]*\n"
+    r"(?:[^\n]*\n){0,10}?"
+    r"[ \t]*License:\s*GPL-3\.0(?:-or-later)?\s+WITH\s+GCC-exception-3\.1\b"
+    r".*?GCC\s+RUNTIME\s+LIBRARY\s+EXCEPTION"
+    r".*?GNU\s+GENERAL\s+PUBLIC\s+LICENSE\s+Version\s+3,\s+29\s+June\s+2007"
+    r".*?why-not-lgpl\.html>?\.\s*",
+)
+_FSF_GCC_EXCEPTION_3_1_SHA256 = "dde32fb6079cfdd6789cbeb7b055f9ed43ce749a86041ae406e24776a894a542"
+_FSF_GPL_3_0_SHA256_SET = frozenset(
+    {
+        # Official FSF GPLv3 verbatim text (<https://www.gnu.org/philosophy/why-not-lgpl.html>.)
+        "cd83b5f465e54b1132f7000d6934b8652da0c2161fd663bdb3ac078f88355c45",
+        # Official FSF GPLv3 verbatim text (<https://www.gnu.org/licenses/why-not-lgpl.html>.)
+        "972a178adadacfbdddec346b16d45fd4ed9937ec5e4a5bb46d8685ba4e73a0b1",
+    }
+)
+_FSF_LGPL_3_0_SHA256 = "690578875bea796fcc9a52eef18909104d21a3c1e0052e0dac70955d3e419899"
+_FSF_LGPL_2_1_SHA256 = "749f03a5886beb4d1be889d90679193dc78b32d1530daff64b8296ab5f41930"
+_FSF_LGPL_3_0_BLOCK_RE = re.compile(
+    r"GNU\s+LESSER\s+GENERAL\s+PUBLIC\s+LICENSE\s+Version\s+3,\s+29\s+June\s+2007"
+    r".*?permanent\s+authorization\s+for\s+you\s+to\s+choose\s+that\s+version\s+for\s+the\s+Library\.",
+    re.DOTALL | re.IGNORECASE,
+)
+_FSF_LGPL_2_1_BLOCK_RE = re.compile(
+    r"GNU\s+LESSER\s+GENERAL\s+PUBLIC\s+LICENSE\s+Version\s+2\.1,\s+February\s+1999"
+    r".*?That's\s+all\s+there\s+is\s+to\s+it!",
+    re.DOTALL | re.IGNORECASE,
+)
+_FSF_GPL_3_0_BLOCK_RE = re.compile(
+    r"GNU\s+GENERAL\s+PUBLIC\s+LICENSE\s+Version\s+3,\s+29\s+June\s+2007"
+    r".*?why-not-lgpl\.html>?\.",
+    re.DOTALL | re.IGNORECASE,
+)
+_GCC_PREAMBLE_DENIED_RE = re.compile(
+    r"\b(?:AGPL|SSPL|NON-?COMMERCIAL|ACADEMIC\s+USE\s+ONLY|CC[- ]BY-NC|PROPRIETARY|GNU\s+AFFERO|GPL[-_ ]?2|GPL-3\.0-ONLY)\b",
+    re.IGNORECASE,
+)
+_GCC_SEPARATOR_ONLY_RE = re.compile(r"^[\s\-=*_]+$")
+_FSF_LGPL_TITLE_RE = re.compile(r"^\s*GNU\s+(?:LESSER|LIBRARY)\s+GENERAL\s+PUBLIC\s+LICENSE\s*$", re.IGNORECASE)
+_FSF_LGPL_VERSION_RE = re.compile(r"^\s*VERSION\s+(?:(3)|(2(?:\.1)?))(?:\s*,.*)?\s*$", re.IGNORECASE)
+_FSF_LGPL_CANONICAL_CLAUSES = (
+    # FSF LGPL-3.0 preamble & Section 0/body cross-references to the base GPLv3 document
+    re.compile(
+        r"THIS VERSION OF THE GNU LESSER GENERAL PUBLIC LICENSE INCORPORATES THE TERMS AND CONDITIONS "
+        r"OF VERSION 3 OF THE GNU GENERAL PUBLIC LICENSE",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r'THE\s+"GNU GPL"\s+REFERS TO VERSION 3 OF THE GNU GENERAL PUBLIC LICENSE',
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bTHE\s+GNU\s+GPL\b", re.IGNORECASE),
+    # FSF LGPL-2.1 canonical preamble & Sections 3/11 cross-references
+    re.compile(
+        r"BY\s+CONTRAST,\s+THE\s+GNU\s+GENERAL\s+PUBLIC\s+LICENSES\s+ARE\s+INTENDED\s+TO\s+GUARANTEE\s+"
+        r"YOUR\s+FREEDOM\s+TO\s+SHARE\s+AND\s+CHANGE\s+FREE\s+SOFTWARE",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bORDINARY\s+GNU\s+GENERAL\s+PUBLIC\s+LICENSE\b", re.IGNORECASE),
+    re.compile(r"\bFIRST\s+RELEASED\s+VERSION\s+OF\s+THE\s+LESSER\s+GPL\b", re.IGNORECASE),
+    re.compile(
+        r"LICENSE\s+RESTRICTIONS\s+OF\s+OTHER\s+PROPRIETARY\s+LIBRARIES\s+THAT\s+DO\s+NOT\s+NORMALLY\s+"
+        r"ACCOMPANY\s+THE\s+OPERATING\s+SYSTEM",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _norm_fsf_sha256(text: str) -> str:
+    canonical = re.sub(r"https?://", "https://", text, flags=re.IGNORECASE)
+    canonical = re.sub(r"\s+", " ", canonical).strip()
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _strip_verified_gcc_runtime_exception_blocks(raw_lic: str) -> str:
+    """Strip ONLY cryptographically verified `GCC runtime library` (`GCC-exception-3.1`) appendices."""
+
+    def _validate_and_replace(match: re.Match[str]) -> str:
+        block = match.group(0)
+        if len(re.findall(r"(?m)^[ \t]*Name:", block)) != 1:
+            return block
+        if len(re.findall(r"(?m)^[ \t]*License:", block)) != 1:
+            return block
+
+        gcc_m = re.search(
+            r"GCC\s+RUNTIME\s+LIBRARY\s+EXCEPTION\s+Version\s+3\.1,\s+31\s+March\s+2009",
+            block,
+            flags=re.IGNORECASE,
+        )
+        gcc_end_m = re.search(r"requirements\s+of\s+the\s+license\s+of\s+GCC\.", block, flags=re.IGNORECASE)
+        if not gcc_m or not gcc_end_m or gcc_end_m.start() <= gcc_m.start():
+            return block
+
+        preamble = block[: gcc_m.start()]
+        if len(preamble) > 2500 or _GCC_PREAMBLE_DENIED_RE.search(preamble):
+            return block
+
+        gcc_body = block[gcc_m.start() : gcc_end_m.end()]
+        gpl_m = re.search(
+            r"GNU\s+GENERAL\s+PUBLIC\s+LICENSE\s+Version\s+3,\s+29\s+June\s+2007",
+            block[gcc_end_m.end() :],
+            flags=re.IGNORECASE,
+        )
+        if not gpl_m:
+            return block
+
+        between = block[gcc_end_m.end() : gcc_end_m.end() + gpl_m.start()]
+        if not _GCC_SEPARATOR_ONLY_RE.match(between):
+            return block
+
+        gpl_body = block[gcc_end_m.end() + gpl_m.start() :]
+        if _norm_fsf_sha256(gcc_body) != _FSF_GCC_EXCEPTION_3_1_SHA256:
+            return block
+        if _norm_fsf_sha256(gpl_body) not in _FSF_GPL_3_0_SHA256_SET:
+            return block
+
+        return "\n"
+
+    return _GCC_RUNTIME_EXCEPTION_BLOCK_RE.sub(_validate_and_replace, raw_lic)
+
+
+def _strip_verified_fsf_lgpl_appendices(
+    raw_lic: str,
+    *,
+    has_redline_classifier: bool = False,
+) -> tuple[str, str | None]:
+    """Strip ONLY cryptographically verified verbatim FSF LGPL-2.1/LGPL-3.0 texts (+ LGPLv3-accompanied GPL-3.0)."""
+    found_versions: set[str] = set()
+
+    def _strip_if_hash(expected: frozenset[str], version_tag: str | None = None):
+        def _cb(match: re.Match[str]) -> str:
+            txt = match.group(0)
+            if _norm_fsf_sha256(txt) in expected:
+                if version_tag is not None:
+                    found_versions.add(version_tag)
+                return "\n"
+            return txt
+
+        return _cb
+
+    out = _FSF_LGPL_3_0_BLOCK_RE.sub(_strip_if_hash(frozenset({_FSF_LGPL_3_0_SHA256}), "3.0"), raw_lic)
+    out = _FSF_LGPL_2_1_BLOCK_RE.sub(_strip_if_hash(frozenset({_FSF_LGPL_2_1_SHA256}), "2.1"), out)
+
+    if "3.0" in found_versions and not has_redline_classifier:
+        out = _FSF_GPL_3_0_BLOCK_RE.sub(_strip_if_hash(_FSF_GPL_3_0_SHA256_SET), out, count=1)
+
+    verified_spdx: str | None = None
+    if "3.0" in found_versions:
+        verified_spdx = "LGPL-3.0-or-later"
+    elif "2.1" in found_versions:
+        verified_spdx = "LGPL-2.1-or-later"
+    return out, verified_spdx
+
+
+def _detect_and_strip_fsf_lgpl_boilerplate(raw_lic: str) -> tuple[bool, str | None, str]:
+    """Return `(is_fsf_lgpl_doc, lgpl_spdx, scan_text)` for strict full-document license auditing."""
+    non_blank = [ln.strip() for ln in raw_lic.splitlines() if ln.strip()]
+    is_fsf_lgpl = False
+    lgpl_spdx: str | None = None
+    if len(non_blank) >= 2 and _FSF_LGPL_TITLE_RE.match(non_blank[0]):
+        ver_m = _FSF_LGPL_VERSION_RE.match(non_blank[1])
+        if ver_m:
+            is_fsf_lgpl = True
+            lgpl_spdx = "LGPL-3.0-or-later" if ver_m.group(1) else "LGPL-2.1-or-later"
+
+    norm_scan = re.sub(r"\s+", " ", raw_lic).upper()
+    if is_fsf_lgpl:
+        for clause_re in _FSF_LGPL_CANONICAL_CLAUSES:
+            norm_scan = clause_re.sub(" ", norm_scan)
+        norm_scan = re.sub(r"\s+", " ", norm_scan).strip()
+    return is_fsf_lgpl, lgpl_spdx, norm_scan
 
 
 def extract_python_dist_license(meta: Any) -> str:
-    """Extract normalized SPDX license string from a Python distribution's metadata (worst-case on contradictory GPL classifier)."""
+    """Extract normalized SPDX license string from a Python distribution's metadata (fail-closed on GPL/Proprietary)."""
     lexpr = (meta.get("License-Expression") or "").strip()
     if lexpr:
         return lexpr
@@ -370,39 +635,80 @@ def extract_python_dist_license(meta: Any) -> str:
 
     raw_lic = (meta.get("License") or "").strip()
     first_line = raw_lic.splitlines()[0].strip() if raw_lic else ""
+    is_single_line = "\n" not in raw_lic
 
-    if first_line and len(first_line) <= 64 and not first_line.lower().startswith("copyright"):
+    if is_single_line and first_line and len(first_line) <= 64 and not first_line.lower().startswith("copyright"):
         cand = _canonicalize_single_token(first_line)
         if cand != "UNKNOWN":
-            # Worst-case: if classifiers flag GPL/AGPL while License claims permissive, combine with AND (never OR!)
-            if mapped_cls and any(x.startswith(("GPL", "AGPL")) for x in mapped_cls):
+            if mapped_cls and any(_is_redline_spdx(x) for x in mapped_cls):
                 return " AND ".join(dict.fromkeys([cand, *mapped_cls]))
             return first_line
 
+    # Full-text scan (NO arbitrary character truncation cap!): strip ONLY cryptographically SHA-256 verified
+    # FSF GCC-exception-3.1 blocks, verbatim FSF LGPL-2.1/LGPL-3.0 (+ LGPLv3-accompanied GPL-3.0) texts,
+    # and canonical FSF LGPL cross-reference sentences on strictly titled FSF LGPL documents.
+    has_redline_cls = any(_is_redline_spdx(x) for x in mapped_cls)
+    cleaned_lic = _strip_verified_gcc_runtime_exception_blocks(raw_lic) if raw_lic else ""
+    verified_lgpl_spdx: str | None = None
+    if cleaned_lic:
+        cleaned_lic, verified_lgpl_spdx = _strip_verified_fsf_lgpl_appendices(
+            cleaned_lic,
+            has_redline_classifier=has_redline_cls,
+        )
+    is_fsf_lgpl, fsf_lgpl_spdx, norm_scan = (
+        _detect_and_strip_fsf_lgpl_boilerplate(cleaned_lic) if cleaned_lic else (False, None, "")
+    )
+
+    if norm_scan:
+        if "GNU AFFERO GENERAL PUBLIC LICENSE" in norm_scan or re.search(r"\bAGPL(?:[-_ ]?V?3)?\b", norm_scan):
+            return "AGPL-3.0-only"
+        if "SERVER SIDE PUBLIC LICENSE" in norm_scan or re.search(r"\bSSPL(?:[-_ ]?V?1)?\b", norm_scan):
+            return "SSPL-1.0"
+        if (
+            "NON-COMMERCIAL" in norm_scan
+            or "NONCOMMERCIAL" in norm_scan
+            or "ACADEMIC USE ONLY" in norm_scan
+            or "CC-BY-NC" in norm_scan
+            or "CC BY-NC" in norm_scan
+        ):
+            return "NonCommercial"
+        if re.search(r"\bPROPRIETARY\b", norm_scan):
+            return "Proprietary"
+        if "GNU GENERAL PUBLIC LICENSE" in norm_scan or re.search(r"(?<![LA])\bGPL(?:[-_ ]?V?[23])?\b", norm_scan):
+            return (
+                "GPL-3.0-only"
+                if ("VERSION 3" in norm_scan or re.search(r"(?<![LA])\bGPL[-_ ]?V?3\b", norm_scan))
+                else "GPL-2.0-only"
+            )
+
+        if is_fsf_lgpl and fsf_lgpl_spdx:
+            if mapped_cls and has_redline_cls:
+                return " AND ".join(dict.fromkeys([fsf_lgpl_spdx, *mapped_cls]))
+            return fsf_lgpl_spdx
+
     if mapped_cls:
-        # If any classifier is GPL/AGPL alongside permissive ones, require AND unless explicitly dual-licensed in License-Expression
-        if any(x.startswith(("GPL", "AGPL")) for x in mapped_cls):
+        if has_redline_cls:
             return " AND ".join(mapped_cls)
         return " OR ".join(mapped_cls)
 
-    if raw_lic:
-        head = raw_lic[:600].upper()
-        if "GNU AFFERO GENERAL PUBLIC LICENSE" in head:
-            return "AGPL-3.0-only"
-        if "GNU LESSER GENERAL PUBLIC LICENSE" in head:
-            return "LGPL-3.0-or-later" if "VERSION 3" in head else "LGPL-2.1-or-later"
-        if "GNU GENERAL PUBLIC LICENSE" in head:
-            return "GPL-3.0-only" if "VERSION 3" in head else "GPL-2.0-only"
-        if "NON-COMMERCIAL" in head or "NONCOMMERCIAL" in head or "ACADEMIC USE ONLY" in head:
-            return "NonCommercial"
-        if "PERMISSION IS HEREBY GRANTED, FREE OF CHARGE" in head:
+    if verified_lgpl_spdx:
+        return verified_lgpl_spdx
+
+    if norm_scan:
+        if "GNU LESSER GENERAL PUBLIC LICENSE" in norm_scan or "GNU LIBRARY GENERAL PUBLIC LICENSE" in norm_scan:
+            return "LGPL-3.0-or-later" if "VERSION 3" in norm_scan else "LGPL-2.1-or-later"
+        if "PERMISSION IS HEREBY GRANTED, FREE OF CHARGE" in norm_scan:
             return "MIT"
-        if "REDISTRIBUTION AND USE IN SOURCE AND BINARY FORMS" in head:
+        if "REDISTRIBUTION AND USE IN SOURCE AND BINARY FORMS" in norm_scan:
             return "BSD-3-Clause"
-        if "APACHE LICENSE" in head and "2.0" in head:
+        if "APACHE LICENSE" in norm_scan and "2.0" in norm_scan:
             return "Apache-2.0"
-        if "MOZILLA PUBLIC LICENSE" in head and "2.0" in head:
+        if "MOZILLA PUBLIC LICENSE" in norm_scan and "2.0" in norm_scan:
             return "MPL-2.0"
+        if first_line and len(first_line) <= 64 and not first_line.lower().startswith("copyright"):
+            cand = _canonicalize_single_token(first_line)
+            if cand != "UNKNOWN" and cand != first_line:
+                return first_line
 
     return "NO-LICENSE"
 
@@ -431,18 +737,7 @@ def _check_specifier_floor(spec_str: str, floor_spec: str) -> bool:
             if v < floor_ver:
                 return False
             has_valid_lower_bound = True
-        elif op == ">=":
-            if v >= floor_ver:
-                has_valid_lower_bound = True
-            else:
-                return False
-        elif op == ">":
-            if v >= floor_ver:
-                has_valid_lower_bound = True
-            else:
-                # e.g. `>2.7.995` still accepts versions < 2.8.0
-                return False
-        elif op == "~=":
+        elif op in (">=", ">", "~="):
             if v >= floor_ver:
                 has_valid_lower_bound = True
             else:
@@ -454,19 +749,25 @@ def _check_specifier_floor(spec_str: str, floor_spec: str) -> bool:
 
 
 def _find_license_text(pkg_dir: Path) -> str | None:
+    entries = {p.name: p for p in pkg_dir.iterdir() if p.is_file()}
     for fname in LICENSE_FILENAMES:
-        p = pkg_dir / fname
-        if p.exists() and p.is_file():
+        p = entries.get(fname)
+        if p is not None:
             return p.read_text(encoding="utf-8", errors="replace").strip()
-    for p in sorted(pkg_dir.iterdir()):
-        if p.is_file() and p.name.lower().startswith(("license", "licence", "copying")):
+    lower_entries = {name.lower(): p for name, p in sorted(entries.items())}
+    for fname in LICENSE_FILENAMES:
+        p = lower_entries.get(fname.lower())
+        if p is not None:
+            return p.read_text(encoding="utf-8", errors="replace").strip()
+    for p in sorted(entries.values(), key=lambda x: (x.name.lower(), x.name)):
+        if p.name.lower().startswith(("license", "licence", "copying")):
             return p.read_text(encoding="utf-8", errors="replace").strip()
     return None
 
 
 def _find_notice_text(pkg_dir: Path) -> str | None:
-    for p in sorted(pkg_dir.iterdir()):
-        if p.is_file() and p.name.lower().startswith("notice"):
+    for p in sorted((x for x in pkg_dir.iterdir() if x.is_file()), key=lambda x: (x.name.lower(), x.name)):
+        if p.name.lower().startswith("notice"):
             txt = p.read_text(encoding="utf-8", errors="replace").strip()
             if txt:
                 return txt
@@ -488,6 +789,44 @@ def _parse_pyproject(pyproject_path: Path) -> tuple[str, list[Requirement], dict
     return proj_name, runtime_reqs, opt_reqs
 
 
+def _compute_dependency_closure(
+    seeds: list[tuple[str, set[str]]],
+    by_norm: dict[str, dict[str, Any]],
+) -> set[str]:
+    closure: set[str] = set()
+    queue = list(seeds)
+    seen_pairs: set[tuple[str, frozenset[str]]] = set()
+    while queue:
+        cur, extras = queue.pop(0)
+        pair_key = (cur, frozenset(extras))
+        if pair_key in seen_pairs:
+            continue
+        seen_pairs.add(pair_key)
+        closure.add(cur)
+        d = by_norm.get(cur)
+        if not d:
+            continue
+        for req_s in d.get("requires") or []:
+            try:
+                child_req = Requirement(req_s)
+            except Exception:
+                continue
+            if child_req.marker is not None:
+                matched = False
+                if child_req.marker.evaluate({"extra": ""}):
+                    matched = True
+                else:
+                    for ex in extras:
+                        if child_req.marker.evaluate({"extra": ex}):
+                            matched = True
+                            break
+                if not matched:
+                    continue
+            child_norm = normalize_pkg_name(child_req.name)
+            queue.append((child_norm, set(child_req.extras)))
+    return closure
+
+
 def audit_python_dependencies(
     policy: dict[str, Any],
     report: AuditReport,
@@ -498,10 +837,13 @@ def audit_python_dependencies(
     """Audit pyproject.toml + installed venv distributions against policy."""
     blocked = {normalize_pkg_name(k): v for k, v in (policy.get("blocked_packages_exact") or {}).items()}
     yellow_policy = policy.get("yellow_dynamic_policy") or {}
-    approved_yellow_py = {
-        normalize_pkg_name(k)
-        for k in (yellow_policy.get("approved_yellow_packages_python") or yellow_policy.get("approved_yellow_packages") or {})
+    approved_yellow_py_map = {
+        normalize_pkg_name(k): str(v).strip()
+        for k, v in (
+            yellow_policy.get("approved_yellow_packages_python") or yellow_policy.get("approved_yellow_packages") or {}
+        ).items()
     }
+    approved_yellow_py = set(approved_yellow_py_map.keys())
     infra_yellow_py = {normalize_pkg_name(k) for k in (yellow_policy.get("infra_yellow_allowlist_python") or ["certifi"])}
     version_floors = {normalize_pkg_name(k): v for k, v in (yellow_policy.get("version_floors") or {}).items()}
 
@@ -588,28 +930,22 @@ def audit_python_dependencies(
 
     by_norm = {d["norm"]: d for d in dist_records}
 
-    runtime_closure: set[str] = set()
-    queue = [normalize_pkg_name(r.name) for r in runtime_reqs]
+    runtime_seeds: list[tuple[str, set[str]]] = [(normalize_pkg_name(r.name), set(r.extras)) for r in runtime_reqs]
     for grp, reqs in opt_reqs.items():
         if grp != "dev":
-            queue.extend(normalize_pkg_name(r.name) for r in reqs)
-    while queue:
-        cur = queue.pop(0)
-        if cur in runtime_closure:
-            continue
-        runtime_closure.add(cur)
-        d = by_norm.get(cur)
-        if not d:
-            continue
-        for req_s in d.get("requires") or []:
-            if "extra ==" in req_s or "extra==" in req_s:
-                continue
-            try:
-                child = normalize_pkg_name(Requirement(req_s).name)
-                if child not in runtime_closure:
-                    queue.append(child)
-            except Exception:
-                continue
+            runtime_seeds.extend((normalize_pkg_name(r.name), set(r.extras)) for r in reqs)
+    runtime_closure = _compute_dependency_closure(runtime_seeds, by_norm)
+
+    dev_seeds: list[tuple[str, set[str]]] = [(normalize_pkg_name(r.name), set(r.extras)) for r in opt_reqs.get("dev", [])]
+    dev_closure = _compute_dependency_closure(dev_seeds, by_norm)
+
+    dev_policy_pkgs = {
+        normalize_pkg_name(k) for k in ((policy.get("dev_only_exemptions") or {}).get("packages") or {})
+    }
+    dev_gpl_exceptions = {
+        normalize_pkg_name(k) for k in ((policy.get("dev_only_exemptions") or {}).get("gpl_dev_tool_exceptions") or {})
+    }
+    effective_dev_tools = dev_policy_pkgs | DEV_ONLY_PYTHON_TOOLS
 
     proj_norm = normalize_pkg_name(proj_name)
     for d in sorted(dist_records, key=lambda x: x["norm"]):
@@ -641,16 +977,24 @@ def audit_python_dependencies(
                     Violation("PYTHON-ENV", "INVALID-VERSION", f"{d['name']}=={d['version']}", "Cannot verify version floor.")
                 )
 
-        # Scope license auditing strictly to project runtime/optional closure (or synthetic tests),
+        # Scope license auditing to project runtime + optional + dev dependency closures (or all synthetic dists),
         # while STILL enforcing exact blocked_packages_exact & version_floors across the entire interpreter!
-        in_project_scope = (synthetic_dists is not None) or (norm in runtime_closure)
+        in_project_scope = (synthetic_dists is not None) or (norm in runtime_closure) or (norm in dev_closure)
         if not in_project_scope:
             continue
 
-        is_dev_only = (norm in DEV_ONLY_PYTHON_TOOLS) and (norm not in runtime_closure)
+        is_dev_only = (norm in effective_dev_tools) and (norm not in runtime_closure)
         tier, norm_lic = evaluate_spdx_expression(d["license"], policy)
+        d["tier"] = tier
+        d["norm_license"] = norm_lic
         if tier == "denied":
-            if not is_dev_only:
+            # NEVER broadly exempt GPL/AGPL/SSPL/NonCommercial even for dev-only tools,
+            # except explicitly audited CI-only exceptions in policy['dev_only_exemptions']['gpl_dev_tool_exceptions']!
+            up_lic = norm_lic.upper()
+            hard_copyleft_or_nc = any(
+                kw in up_lic for kw in ("GPL", "AGPL", "SSPL", "NONCOMMERCIAL", "NON-COMMERCIAL", "CC-BY-NC", "ACADEMIC")
+            )
+            if not is_dev_only or (hard_copyleft_or_nc and norm not in dev_gpl_exceptions):
                 report.violations.append(
                     Violation(
                         "PYTHON-ENV",
@@ -659,6 +1003,8 @@ def audit_python_dependencies(
                         f"Disallowed or missing license `{norm_lic}`.",
                     )
                 )
+            else:
+                report.warnings.append(f"[PYTHON-DEV-EXEMPT] {d['name']}=={d['version']}: dev-only license `{norm_lic}`")
         elif tier == "unknown":
             if not is_dev_only:
                 report.violations.append(
@@ -669,6 +1015,8 @@ def audit_python_dependencies(
                         f"Unrecognized license `{norm_lic}` is not in allowed green/yellow SPDX lists.",
                     )
                 )
+            else:
+                report.warnings.append(f"[PYTHON-DEV-EXEMPT] {d['name']}=={d['version']}: unrecognized license `{norm_lic}`")
         elif tier == "yellow":
             report.yellow_packages_found.append((d["name"], d["version"], norm_lic))
             if not is_dev_only and norm not in approved_yellow_py and norm not in infra_yellow_py:
@@ -680,8 +1028,11 @@ def audit_python_dependencies(
                         f"Weak-copyleft `{norm_lic}` Python package is not listed in `yellow_dynamic_policy.approved_yellow_packages_python`.",
                     )
                 )
+            elif is_dev_only:
+                report.warnings.append(f"[PYTHON-DEV-EXEMPT] {d['name']}=={d['version']}: yellow dev license `{norm_lic}`")
 
-    # Deterministic runtime table using declared PEP 508 specifiers + canonical static metadata
+    # Environment-independent, deterministic Section 2 Python notices table (zero cross-OS/PyPI metadata drift!)
+    # Note: ALL installed project packages in the active venv are STILL strictly SPDX-audited above!
     req_by_norm = {normalize_pkg_name(r.name): str(r.specifier) or "any" for r in runtime_reqs}
     runtime_summary: list[tuple[str, str, str, str]] = []
     for norm in sorted(req_by_norm.keys()):
@@ -690,14 +1041,19 @@ def audit_python_dependencies(
             static_lic, static_url = STATIC_PYTHON_LICENSES[norm]
             runtime_summary.append((norm, spec_str, static_lic, static_url))
             continue
-        d = by_norm.get(norm)
-        if d:
-            lic = d["license"]
-            if norm in approved_yellow_py:
-                lic = f"{lic} (unmodified external wheel dependency)"
-            runtime_summary.append((norm, spec_str, lic, d["url"]))
+        canonical_url = f"https://pypi.org/project/{norm}/"
+        dist_entry = by_norm.get(norm)
+        if dist_entry is None:
+            lic = "see PyPI"
+        elif dist_entry.get("tier") in ("denied", "unknown"):
+            lic = f"Non-compliant ({dist_entry.get('norm_license') or dist_entry['license']})"
+        elif norm in approved_yellow_py_map:
+            lic = approved_yellow_py_map[norm]
+        elif dist_entry.get("tier") == "yellow":
+            lic = f"{dist_entry.get('norm_license') or dist_entry['license']} (unmodified external wheel dependency)"
         else:
-            runtime_summary.append((norm, spec_str, "see PyPI", f"https://pypi.org/project/{norm}/"))
+            lic = "Permissive (OSI-approved; CI-verified)"
+        runtime_summary.append((norm, spec_str, lic, canonical_url))
     return runtime_summary
 
 
@@ -891,10 +1247,18 @@ def audit_source_tree(
     report: AuditReport,
     policy: dict[str, Any] | None = None,
 ) -> None:
-    """Scan Python, JS/TS, YAML/JSON/SQL source files using 100% policy-driven blocked imports and data/patent/format guards."""
+    """Scan Python, JS/TS, YAML/JSON/SQL source files using 100% policy-driven blocked imports, AST checks & data/patent guards."""
     pol = policy or load_policy()
     import_re = _build_blocked_import_regex(pol)
     policy_guards = _compile_policy_source_guards(pol)
+    blocked_roots: set[str] = set()
+    for pkg in (pol.get("blocked_packages_exact") or {}):
+        raw_p = pkg.strip().lower()
+        blocked_roots.add(raw_p.replace("-", "_"))
+        for suf in ("-py", "-wheel", "_py", "_wheel"):
+            if raw_p.endswith(suf):
+                blocked_roots.add(raw_p[: -len(suf)].replace("-", "_"))
+
     dirs = [scan_dirs] if isinstance(scan_dirs, Path) else list(scan_dirs)
     exts = {".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml", ".sql"}
 
@@ -919,11 +1283,85 @@ def audit_source_tree(
                 report.violations.append(
                     Violation("SOURCE-IP", "BLOCKED-IMPORT", rel, f"Forbidden import of blocked package `{pkg_hit}`.")
                 )
-            # 2. 100% policy-driven data/patent/format guards (from license_ci_policy.json!)
+
+            # 2. Python AST scan for dynamic `__import__` / `import_module` / `find_spec` calls
+            if fpath.suffix.lower() == ".py":
+                try:
+                    tree = ast.parse(text, filename=rel)
+                    for node in ast.walk(tree):
+                        if isinstance(node, ast.Call):
+                            fn_name = ""
+                            if isinstance(node.func, ast.Name):
+                                fn_name = node.func.id
+                            elif isinstance(node.func, ast.Attribute):
+                                fn_name = node.func.attr
+                            if fn_name in ("__import__", "import_module", "find_spec") and node.args:
+                                arg0 = node.args[0]
+                                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                                    root_mod = arg0.value.split(".")[0].strip().lower().replace("-", "_")
+                                    if root_mod in blocked_roots:
+                                        report.violations.append(
+                                            Violation(
+                                                "SOURCE-IP",
+                                                "BLOCKED-IMPORT",
+                                                rel,
+                                                f"Dynamic import of blocked package `{arg0.value}` via `{fn_name}`.",
+                                            )
+                                        )
+                except SyntaxError:
+                    pass
+
+            # 3. 100% policy-driven data/patent/format guards (from license_ci_policy.json!)
             for gid, desc, allow_escape, patterns in policy_guards:
                 scan_text = _strip_scoped_allowed_lines(text, rel_posix, gid) if allow_escape else text
                 if any(pat.search(scan_text) for pat in patterns):
                     report.violations.append(Violation("SOURCE-IP", gid, rel, desc))
+
+
+def audit_static_bundle(root: Path, report: AuditReport, policy: dict[str, Any]) -> list[tuple[str, str]]:
+    """Scan shipped `src/seqclone/static_ui/assets/*` JS/CSS bundles for GPL/AGPL banners or blocked package tokens."""
+    bundle_dir = root / "src" / "seqclone" / "static_ui" / "assets"
+    hashes: list[tuple[str, str]] = []
+    if not bundle_dir.exists():
+        return hashes
+    banned_tokens = [k for k in (policy.get("blocked_packages_exact") or {}) if len(k) >= 4]
+    gpl_banner_re = re.compile(r"GNU\s+(?:AFFERO\s+)?GENERAL\s+PUBLIC\s+LICENSE", flags=re.IGNORECASE)
+    banned_pkg_re = (
+        re.compile(
+            r"\b(" + "|".join(re.escape(t) for t in sorted(banned_tokens, key=len, reverse=True)) + r")\b",
+            flags=re.IGNORECASE,
+        )
+        if banned_tokens
+        else None
+    )
+    for fpath in sorted(bundle_dir.glob("*")):
+        if not fpath.is_file() or fpath.suffix.lower() not in (".js", ".css"):
+            continue
+        raw = fpath.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        hashes.append((fpath.name, sha))
+        txt = raw.decode("utf-8", errors="replace")
+        if gpl_banner_re.search(txt):
+            report.violations.append(
+                Violation(
+                    "BUNDLE-IP",
+                    "GPL-IN-BUNDLE",
+                    fpath.name,
+                    "Detected GPL/AGPL license header inside shipped static_ui bundle.",
+                )
+            )
+        if banned_pkg_re is not None:
+            m_pkg = banned_pkg_re.search(txt)
+            if m_pkg:
+                report.violations.append(
+                    Violation(
+                        "BUNDLE-IP",
+                        "BLOCKED-PKG-IN-BUNDLE",
+                        fpath.name,
+                        f"Detected blocked package token `{m_pkg.group(1)}` inside shipped static_ui bundle.",
+                    )
+                )
+    return hashes
 
 
 def run_full_compliance_audit(
@@ -961,6 +1399,8 @@ def run_full_compliance_audit(
 
     if not skip_source:
         audit_source_tree([root / "src", root / "web" / "src", root / "packaging"], report, policy=policy)
+        if not skip_npm and synthetic_lock is None:
+            audit_static_bundle(root, report, policy=policy)
 
     return report, npm_pkgs, py_pkgs
 

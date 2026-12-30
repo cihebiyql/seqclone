@@ -56,7 +56,7 @@
             "image": "https://cihebiyql.github.io/seqclone/og-card.png",
             "applicationCategory": "ScientificApplication",
             "operatingSystem": "Windows, macOS, Linux",
-            "softwareVersion": "0.1.0",
+            "softwareVersion": "0.2.0",
             "license": "https://opensource.org/licenses/MIT",
             "isAccessibleForFree": true,
             "offers": {
@@ -90,7 +90,7 @@
             "programmingLanguage": ["Python", "TypeScript"],
             "runtimePlatform": "Python 3.11+",
             "license": "https://opensource.org/licenses/MIT",
-            "version": "0.1.0",
+            "version": "0.2.0",
             "author": {
               "@type": "Person",
               "name": "Qiule Yu"
@@ -1124,7 +1124,7 @@
         <a class="brand" href="#top">
           <span class="brand-mark" aria-hidden="true">SC</span>
           <span>SeqClone</span>
-          <span class="brand-ver">v0.1.0 &middot; MIT</span>
+          <span class="brand-ver">v0.2.0 &middot; MIT</span>
         </a>
 
         <nav class="top-nav" aria-label="Page sections">
@@ -1136,6 +1136,7 @@
 
         <div class="top-right">
           <nav class="suite-bar" aria-label="4-Suite Protein Engineering Ecosystem">
+            <a class="suite-link" href="https://bio.xueguo.us/" rel="noopener">Suite Portal</a>
             <a class="suite-link" href="https://cihebiyql.github.io/figmol/">FigMOL</a>
             <a class="suite-link" href="https://cihebiyql.github.io/seqclone/" aria-current="page">SeqClone</a>
             <a class="suite-link" href="https://cihebiyql.github.io/figdock/">FigDock</a>
@@ -1150,6 +1151,7 @@
     <div class="mobile-suite-strip" aria-label="Sister suite navigation">
       <div class="container mobile-suite-inner">
         <span class="mobile-suite-label">Suite</span>
+        <a class="suite-link" href="https://bio.xueguo.us/" rel="noopener">Portal</a>
         <a class="suite-link" href="https://cihebiyql.github.io/figmol/">FigMOL</a>
         <a class="suite-link" href="https://cihebiyql.github.io/seqclone/" aria-current="page">SeqClone</a>
         <a class="suite-link" href="https://cihebiyql.github.io/figdock/">FigDock</a>
@@ -1171,7 +1173,8 @@
 
           <div class="hero-actions">
             <a class="btn btn-primary" href="#showcase">Explore 5 Studio Captures</a>
-            <a class="btn" href="#install">Install from Source</a>
+            <a class="btn" href="https://github.com/cihebiyql/seqclone/releases/tag/v0.2.0" rel="noopener">Release v0.2.0 Wheel</a>
+            <a class="btn" href="#install">Install Guide</a>
             <a class="btn" href="https://github.com/cihebiyql/seqclone" rel="noopener">View Repository</a>
             <a class="btn" href="llms.txt">Read llms.txt</a>
           </div>
@@ -1188,7 +1191,7 @@
               <div class="kpi-lbl">Virtualized Canvas MSA &amp; ESPript SVG</div>
             </div>
             <div class="kpi-cell">
-              <div class="kpi-val">13 CLI &middot; 8 MCP</div>
+              <div class="kpi-val">14 CLI &middot; 8 MCP</div>
               <div class="kpi-lbl">Typer CLI &amp; stdio / HTTP MCP tools</div>
             </div>
             <div class="kpi-cell">
@@ -1705,24 +1708,34 @@
       <section class="section" id="install" aria-labelledby="install-heading">
         <div class="container">
           <div class="section-head">
-            <h2 class="section-title" id="install-heading">Source Installation &amp; Packaging Notice</h2>
-            <span class="section-meta">Python 3.11&ndash;3.13 &middot; Node.js 20+ only for source build</span>
+            <h2 class="section-title" id="install-heading">Release v0.2.0 &amp; Source Installation</h2>
+            <span class="section-meta">Python 3.11&ndash;3.13 &middot; Prebuilt wheel (zero Node.js) or source build</span>
           </div>
 
           <div class="alert-amber" role="alert" style="margin-bottom: 18px;">
             <div class="alert-amber-title">PyPI Package Name Collision &mdash; Do NOT Run <code>pip install seqclone</code></div>
             <div>
-              <code>https://pypi.org/project/seqclone/</code> currently belongs to an unrelated third-party project (<code>bramantebio/seqclone</code>). Always install <code>cihebiyql/seqclone</code> from source below; built Python wheels bundle compiled frontend assets into <code>src/seqclone/static_ui/</code> so zero Node.js is required at runtime.
+              <code>https://pypi.org/project/seqclone/</code> currently belongs to an unrelated third-party project (<code>bramantebio/seqclone</code>). Always install <code>cihebiyql/seqclone</code> from the verified <a href="https://github.com/cihebiyql/seqclone/releases/tag/v0.2.0" rel="noopener">GitHub Release v0.2.0</a> prebuilt wheel (which bundles <code>src/seqclone/static_ui/</code> so zero Node.js is required at runtime) or build from source below.
             </div>
           </div>
 
           <div class="two-col">
             <div class="card">
-              <h3>Build &amp; Launch Local Web Studio</h3>
-              <p>Separate lines for Windows PowerShell 5.1, PowerShell 7+, Bash, and zsh compatibility (zero <code>&amp;&amp;</code> chaining).</p>
+              <h3>Prebuilt Wheel (v0.2.0) or Source Build</h3>
+              <p>Install the verified wheel from <a href="https://github.com/cihebiyql/seqclone/releases/tag/v0.2.0" rel="noopener">GitHub Release v0.2.0</a>, or build from source using separate lines for Windows PowerShell 5.1, PowerShell 7+, Bash, and zsh (zero <code>&amp;&amp;</code> chaining).</p>
+              <div class="code-box" style="margin-bottom: 12px;">
+                <div class="code-head">
+                  <span>Option A &mdash; GitHub Release v0.2.0 Prebuilt Wheel</span>
+                  <button type="button" class="btn btn-sm" data-copy-target="cmd-wheel">Copy Commands</button>
+                </div>
+                <pre class="code-pre" id="cmd-wheel"># Download seqclone-0.2.0-py3-none-any.whl from Releases v0.2.0
+pip install ./seqclone-0.2.0-py3-none-any.whl
+seqclone version
+seqclone open --offline</pre>
+              </div>
               <div class="code-box">
                 <div class="code-head">
-                  <span>Source Install &amp; Offline Studio Launch</span>
+                  <span>Option B &mdash; Source Install &amp; Offline Studio Launch</span>
                   <button type="button" class="btn btn-sm" data-copy-target="cmd-install">Copy Commands</button>
                 </div>
                 <pre class="code-pre" id="cmd-install">git clone https://github.com/cihebiyql/seqclone.git
@@ -1757,20 +1770,21 @@ seqclone mcp install workbuddy</pre>
       <section class="section" id="reference" aria-labelledby="reference-heading">
         <div class="container">
           <div class="section-head">
-            <h2 class="section-title" id="reference-heading">13 CLI Subcommands &amp; 8 MCP Tools</h2>
+            <h2 class="section-title" id="reference-heading">14 CLI Subcommands &amp; 8 MCP Tools</h2>
             <span class="section-meta">Verified against seqclone CLI &amp; seqclone-mcp</span>
           </div>
 
           <div class="two-col">
             <div class="ref-table-wrap">
-              <table class="ref-table" aria-label="13 SeqClone CLI subcommands">
+              <table class="ref-table" aria-label="14 SeqClone CLI subcommands">
                 <thead>
                   <tr>
-                    <th>CLI Subcommand (13)</th>
+                    <th>CLI Subcommand (14)</th>
                     <th>Function</th>
                   </tr>
                 </thead>
                 <tbody>
+                  <tr><td><code>seqclone version</code></td><td>Print SeqClone version and MIT zero-GPL compliance mode</td></tr>
                   <tr><td><code>seqclone open</code></td><td>Launch loopback Web Studio on <code>127.0.0.1:8766</code> (supports <code>--offline</code>)</td></tr>
                   <tr><td><code>seqclone msa</code></td><td>Parse FASTA/A3M/Stockholm/Clustal MSA and export ESPript vector SVG</td></tr>
                   <tr><td><code>seqclone antibody</code></td><td>Commercial-safe VH/VL/VHH numbering (IMGT CC BY-4.0 / Chothia / Kabat)</td></tr>
@@ -1843,7 +1857,7 @@ seqclone mcp install workbuddy</pre>
                 <pre class="code-pre" id="bibtex-entry">@software{yu2026seqclone,
   author  = {Yu, Qiule},
   title   = {{SeqClone: Open-Source Local-First MSA, ESPript, Antibody Numbering, and 96/384-Well Batch Cloning Workbench}},
-  version = {0.1.0},
+  version = {0.2.0},
   year    = {2026},
   url     = {https://github.com/cihebiyql/seqclone},
   license = {MIT}
@@ -1861,7 +1875,7 @@ seqclone mcp install workbuddy</pre>
           <div>
             <div class="footer-col-title">SeqClone &middot; Local-First Suite</div>
             <p style="margin: 0; font-size: 12.5px; color: var(--ink-muted);">
-              Static showcase for SeqClone v0.1.0. Full sequence analysis, antibody humanization, cloning, and Sanger QC execute locally on <code>127.0.0.1</code>.
+              Static showcase for SeqClone v0.2.0. Full sequence analysis, antibody humanization, cloning, and Sanger QC execute locally on <code>127.0.0.1</code>. Explore all 4 tools on the <a href="https://bio.xueguo.us/" rel="noopener">FigMOL Suite Portal</a>.
             </p>
           </div>
 

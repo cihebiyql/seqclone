@@ -312,8 +312,8 @@ def test_cli_verify_clones_and_mcp_8th_tool(tmp_path: Path) -> None:
         asyncio.run(mcp.call_tool("verify_sanger_clones", {"reads_or_path": "\\\\evil-host\\share\\a.ab1", "expected_or_path": str(exp_file)}))
 
 
-def test_codex_r4_adversarial_long_indels_phred_validation_and_abif_edges(tmp_path: Path) -> None:
-    """Regression suite covering EVERY Codex Round 4 P1/P2 finding and ABIF binary edge case."""
+def test_r4_adversarial_long_indels_phred_validation_and_abif_edges(tmp_path: Path) -> None:
+    """Regression suite covering Round 4 P1/P2 findings and ABIF binary edge cases."""
     import struct
 
     from seqclone.engine import atomic_write_text

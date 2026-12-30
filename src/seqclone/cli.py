@@ -14,6 +14,7 @@ import typer
 import uvicorn
 from rich.console import Console
 
+from seqclone._version import __version__
 from seqclone.engine import SeqCloneEngine, atomic_write_text, validate_safe_out_dir, validate_safe_stem
 from seqclone.mcp_server.server import build_mcp_server, install_mcp_config
 from seqclone.science.cloning import translate_dna
@@ -24,6 +25,12 @@ app = typer.Typer(name="seqclone", help="SeqClone — Local-first 1D MSA/ESPript
 mcp_app = typer.Typer(help="Start or install SeqClone MCP Server for WorkBuddy, Claude Code, and Cursor.")
 app.add_typer(mcp_app, name="mcp")
 console = Console()
+
+
+@app.command("version")
+def version_cmd() -> None:
+    """Print SeqClone version and compliance mode."""
+    console.print(f"seqclone {__version__} (MIT, zero GPL, local-first)")
 
 
 @app.command("open")

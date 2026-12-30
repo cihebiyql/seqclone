@@ -688,9 +688,14 @@ export function MsaCanvasViewer({
             <div className="p-2.5 rounded-xl bg-sky-50/90 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div>
                 <span className="font-bold text-[#084E96]">
-                  FigMOL 3D 联动 · Chain {selectedLink.chain}:{selectedLink.auth_seq_id}
+                  {lang === 'zh' ? 'FigMOL 3D 联动' : 'FigMOL 3D Link'} · Chain {selectedLink.chain}:{selectedLink.auth_seq_id}
                 </span>
-                <span className="ml-2 font-mono text-[11px] text-[#0B6BCB]">{selectedLink.figmol_nl_command}</span>
+                <span className="ml-2 font-mono text-[11px] text-[#0B6BCB]">
+                  {lang === 'zh'
+                    ? selectedLink.figmol_nl_command
+                    : selectedLink.figmol_mcp_call?.arguments?.instruction ||
+                      `highlight residue ${selectedLink.chain}:${selectedLink.auth_seq_id}`}
+                </span>
               </div>
               {safeDeepUrl && (
                 <a

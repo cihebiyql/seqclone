@@ -97,6 +97,7 @@ def parse_msa_text(text: str, fmt: str = "auto") -> dict[str, Any]:
             detection_reason = "fallback_fasta"
 
     records: list[tuple[str, str]] = []
+    skipped_rows = 0
     if detected in ("fasta", "a3m"):
         cur_id: str | None = None
         buf: list[str] = []
@@ -131,20 +132,29 @@ def parse_msa_text(text: str, fmt: str = "auto") -> dict[str, Any]:
                     seq_map[sid] = []
                     order.append(sid)
                 seq_map[sid].append(chunk)
+            else:
+                skipped_rows += 1
         records = [(sid, "".join(seq_map[sid])) for sid in order]
     elif detected == "clustal":
         seq_map = {}
         order = []
-        for line in raw.splitlines()[1:]:
-            if not line.strip() or line[0].isspace():
+        lines = raw.splitlines()
+        start_idx = 1 if (lines and lines[0].strip().upper().startswith(("CLUSTAL", "MUSCLE"))) else 0
+        for line in lines[start_idx:]:
+            stripped = line.strip()
+            if not stripped or line[0].isspace():
                 continue
-            parts = line.strip().split()
-            if len(parts) >= 2 and re.match(r"^[A-Za-z0-9_./|:-]+$", parts[0]):
+            if all(ch in " *:." for ch in stripped):
+                continue
+            parts = stripped.split()
+            if len(parts) >= 2 and parts[0].isascii() and not all(ch in "*:." for ch in parts[0]):
                 sid, chunk = parts[0], parts[1].upper()
                 if sid not in seq_map:
                     seq_map[sid] = []
                     order.append(sid)
                 seq_map[sid].append(chunk)
+            else:
+                skipped_rows += 1
         records = [(sid, "".join(seq_map[sid])) for sid in order]
     else:
         raise ValueError(f"Unsupported MSA format: {fmt}")
@@ -173,6 +183,7 @@ def parse_msa_text(text: str, fmt: str = "auto") -> dict[str, Any]:
         "num_sequences": len(aligned),
         "alignment_length": max_len,
         "padded_rows": padded_rows,
+        "skipped_rows": skipped_rows,
         "records": aligned,
     }
 
@@ -399,6 +410,7 @@ def analyze_msa(
     return {
         "format": parsed["format"],
         "padded_rows": parsed["padded_rows"],
+        "skipped_rows": parsed["skipped_rows"],
         "num_sequences": n_seq,
         "alignment_length": aln_len,
         "similarity_threshold": round(float(similarity_threshold), 4),

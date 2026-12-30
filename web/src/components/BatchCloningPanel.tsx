@@ -294,7 +294,7 @@ export function BatchCloningPanel({ lang, batchRes, relayFasta, multipartPreset,
                   {lang === 'zh' ? '载入 FigMOL 优选 FASTA 示例' : 'Load FigMOL Shortlist Sample'}
                 </button>
                 <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 bg-white hover:bg-[#F1EFE9] text-xs font-semibold text-[#141518] cursor-pointer transition">
-                  <Upload className="w-3.5 h-3.5" /> .dna 只读导入
+                  <Upload className="w-3.5 h-3.5" /> {lang === 'zh' ? '.dna 只读导入' : 'Import .dna (Read-Only)'}
                   <input
                     type="file"
                     accept=".dna"

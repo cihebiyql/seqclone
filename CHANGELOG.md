@@ -3,6 +3,36 @@
 All notable changes to **SeqClone** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-30
+
+### Added
+- **3-Tier Antibody / VHH Humanization Advisor & Pure-MIT Germline PSSM Engine**:
+  - Clean-room MIT IMGT germline PSSM humanness and liability scoring (`src/seqclone/science/germline_pssm.py`) plus 3-tier (**Conservative / Balanced / Aggressive**) Foote–Winter Vernier back-mutation humanization advisor (`src/seqclone/science/humanization.py`) with camelid VHH FR2 hallmark preservation and direct 96-well cloning FASTA relay.
+  - Clinical 38-chain (22 RCSB PDB structures) IMGT / Chothia / Kabat antibody & VHH benchmark suite covering N-terminal leader clipping, C-region separation, ultra-long symmetrical IMGT CDR3 insertions (`111.x` / `112.x`), and FR4 truncation recovery.
+- **3–6 Part Seamless Multi-Part Assembly (`MoClo` / `Gibson`)**:
+  - Potapov (2018) 4-nt Golden Gate (`BsaI` / `BsmBI`) overhang fidelity matrix optimizer and Gibson overlap cross-annealing QC (`src/seqclone/science/multipart.py`), with built-in 5-part bispecific VHH-Fc preset, physical ligated-plasmid ORF verification, GenBank (`.gb`), and circular plasmid SVG export.
+- **96/384-Well Sanger Clone Verification QC (`.ab1` / FASTQ / FASTA / JSON)**:
+  - Pure-Python MIT ABIF `.ab1` chromatogram binary parser (`src/seqclone/science/sanger_qc.py`) with Mott 5'/3' Phred quality trimming, dual-end consensus merging, IMGT-annotated mutation classification (`PASS_EXACT`, `SILENT_MUTATION`, `MISSENSE_MUTATION`, `FRAMESHIFT_OR_NONSENSE`, `INCOMPLETE_COVERAGE`), best-colony cherry-pick recommendation, and 96/384-well QC heatmap SVG/CSV/JSON export.
+- **AssayLink Wet-Lab Overlay, Bootstrap Phylogenetics & FigMOL 3D Annotation Bridge**:
+  - AssayLink-compatible CSV/TSV/JSON wet-lab ingestion (`src/seqclone/science/wetlab_overlay.py`) separating physical affinity quantities (`Kd`, `Ki`, `IC50`, `EC50`), preserving exact censoring operators (`<`, `<=`, `>`, `>=`) with dashed visual styling, enforcing explicit units (fM/pM/nM/uM/mM/M) with 8-significant-digit precision, strict QC normalization (`UNRECOGNIZED` never flipped to `PASS`), and cross-plate construct merging without FAIL washout.
+  - Vectorized Saitou–Nei Neighbor-Joining (NJ) and UPGMA bootstrap resampling (`0..200` replicates) with wet-lab heatmap tracks and Newick/SVG export.
+  - SeqClone → FigMOL 3D residue annotation bundle export (`seqclone export-figmol-annotations`, `.json` + `.csv`) combining CDRs, Vernier sites, humanization mutations, MSA conservation, and wet-lab context.
+- **Expanded 14-Command CLI, 8-Tool MCP Server & Static GitHub Pages Showcase**:
+  - Added CLI subcommands `humanize`, `phylo`, `assemble-multipart`, `verify-clones`, `export-figmol-annotations`, and `version` (14 commands total), plus MCP tools `humanize_antibody`, `assemble_multipart`, and `verify_sanger_clones` (8 tools total) with `--help` and `--version` support on `seqclone-mcp`.
+  - Added zero-CDN editorial static interactive showcase (`site/index.html`, `site/og-card.png`, 5 verified Studio captures, `robots.txt`, `sitemap.xml`, and 4-way byte-synced `llms.txt`).
+
+### Fixed & Hardened
+- **ESPript SVG & MSA Parser Integrity**:
+  - Dynamic similarity threshold (`≥{threshold}%`) and live `SeqClone v{__version__}` legend stamp in `render_espript_svg`; strict gap-aligned secondary-structure validation; exclusion of unknown/non-standard residues (`X`, `B`, digits, `?`) from strict conservation, identity, and Shannon entropy calculations; strict non-ASCII sequence rejection.
+  - Broadened Clustal parser to accept safe ASCII non-whitespace sequence IDs with parentheses/brackets/symbols (e.g. `seq(two)`, `Ab[H1]+wt`) and report `skipped_rows` explicitly across Clustal and Stockholm inputs.
+- **Antibody FR4 Truncation Gate**:
+  - Excluded `fr4_strand_g` from the applicable Ig-fold check denominator (`None`) when FR4 is truncated instead of awarding a free `True` pass, enforcing a proportional minimum threshold so missing FR4 evidence never lowers the validation gate.
+- **Frontend Bilingual Localization (EN/ZH)**:
+  - Replaced remaining hardcoded Chinese labels (`.dna 只读导入`, `FigMOL 3D 联动`, and residue command display) with full EN/ZH i18n switching so English mode renders zero stray Chinese strings.
+- **Cross-OS Cryptographic License Gate & GitHub Release Workflow**:
+  - Hardened `packaging/collect_third_party_notices.py` with full-text scanning (no truncation cap), SHA-256 verification of canonical FSF `GCC-exception-3.1`, `LGPL-2.1`, `LGPL-3.0`, and LGPLv3-accompanied `GPL-3.0` texts, strict balanced-SPDX parsing, `Proprietary`/`NO-LICENSE` fail-closed handling, Python AST dynamic-import checks, shipped `static_ui` bundle scans, Linux `twine`/keyring transitive dev exemptions, and cross-OS deterministic `THIRD_PARTY_NOTICES.md` generation.
+  - Hardened `.github/workflows/release.yml` (GitHub Releases only with `SHA256SUMS.txt` and clean-venv wheel smoke test; strictly zero PyPI upload to avoid collision with unrelated `bramantebio/seqclone`).
+
 ## [0.1.0] - 2026-12-25
 
 ### Added

@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use SeqClone for sequence analysis, ESPript alignment figures, antibody numbering, or batch cloning in a publication, please cite this software."
 title: "SeqClone: Open-Source Local-First MSA, ESPript, Antibody Numbering, and 96/384-Well Batch Cloning Workbench"
 type: software
-version: "0.1.0"
-date-released: "2026-12-25"
+version: "0.2.0"
+date-released: "2026-12-30"
 license: MIT
 repository-code: "https://github.com/cihebiyql/seqclone"
 authors:

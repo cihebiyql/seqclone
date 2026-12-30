@@ -12,8 +12,8 @@
 > **中文简介**：**SeqClone** 是一款开源（MIT、全栈零 GPL/AGPL/非商用依赖）、本地优先（`127.0.0.1` + 随机令牌 + `--offline` 断网模式）的 1D 序列分析与高通量克隆工作台，与姐妹套件 **FigMOL Studio** 共享同一本地优先范式。内置支持万条序列的虚拟化交互式 Canvas MSA（含 AssayLink 湿实验热图叠加）与一键出版级 **ESPript 矢量 SVG**、商用合规抗体/纳米抗体编号（IMGT CC BY-4.0 + 纯净室锚点引擎 + 可选 ANARCI/AbNumber）与 **3 档 Foote–Winter Vernier 人源化顾问**、向量化 **Neighbor-Joining (NJ) Bootstrap 进化树**、纯净室 MIT **SantaLucia (2004) + Owczarzy (2008)** 引物热力学引擎、**96/384 孔批量密码子优化与 Golden Gate/Gibson 组装**（100% 物理连接产物 ORF 重翻译验证）、**3–6 片段无缝多片段组装**、纯净室 `.dna` TLV 只读导入、**96/384 孔 Sanger `.ab1`/FASTQ 克隆回验 QC**、**Twist/IDT 下单 CSV** 生成与 **8 工具标准 MCP 服务**。
 
 > **Showcase, Local Compute & Packaging Status**:
-> - **Static Interactive Showcase (GitHub Pages)**: Explore verified captures of all 5 Studio workflows at **[https://cihebiyql.github.io/seqclone/](https://cihebiyql.github.io/seqclone/)** (static preview only — no hosted cloud compute backend). Full MSA, antibody numbering/humanization, cloning, Sanger `.ab1` QC, and MCP computation runs locally on `127.0.0.1:8766` so unpublished sequences never leave your machine by default (optional live Twist/IDT OAuth pre-checks are opt-in and hard-blocked under `--offline`).
-> - **Install from source (do NOT run `pip install seqclone`)**: The package name `seqclone` on PyPI currently belongs to an unrelated third-party project (`bramantebio/seqclone`). Always install `cihebiyql/seqclone` directly from this GitHub repository (current `pyproject.toml` version: `0.1.0`). See [Installation](#installation) and [GEO & Release Checklist](./docs/geo-release-checklist.md).
+> - **Static Interactive Showcase (GitHub Pages)**: Explore verified captures of all 5 Studio workflows at **[https://cihebiyql.github.io/seqclone/](https://cihebiyql.github.io/seqclone/)** (static preview only — no hosted cloud compute backend) or browse the unified **[FigMOL Suite Portal](https://bio.xueguo.us/)**. Full MSA, antibody numbering/humanization, cloning, Sanger `.ab1` QC, and MCP computation runs locally on `127.0.0.1:8766` so unpublished sequences never leave your machine by default (optional live Twist/IDT OAuth pre-checks are opt-in and hard-blocked under `--offline`).
+> - **Install from GitHub Release `v0.2.0` or Source (do NOT run `pip install seqclone`)**: The package name `seqclone` on PyPI currently belongs to an unrelated third-party project (`bramantebio/seqclone`). Always install `cihebiyql/seqclone` (`v0.2.0`) from the [GitHub Release `v0.2.0` prebuilt wheel](https://github.com/cihebiyql/seqclone/releases/tag/v0.2.0) or directly from this GitHub repository. See [Installation](#installation) and [GEO & Release Checklist](./docs/geo-release-checklist.md).
 
 ---
 
@@ -107,10 +107,20 @@ Inside the browser Studio (`http://127.0.0.1:8766`):
 
 ### Prerequisites
 - **Python**: `3.11`, `3.12`, or `3.13`
-- **Node.js**: `20+` and `npm` (**only** required when building from source; built Python wheels bundle compiled static frontend assets into `src/seqclone/static_ui/` with zero Node.js required at runtime)
+- **Node.js**: `20+` and `npm` (**only** required when building from source; prebuilt Python wheels on [GitHub Releases (`v0.2.0`)](https://github.com/cihebiyql/seqclone/releases/tag/v0.2.0) bundle compiled static frontend assets into `src/seqclone/static_ui/` with zero Node.js required at runtime)
 
-### Build & Install from Source
-> **Note**: Do **not** run `pip install seqclone` from PyPI—that PyPI package name currently belongs to an unrelated third-party project (`bramantebio/seqclone`). Always install `cihebiyql/seqclone` directly from this repository (separate lines for Windows PowerShell 5.1, PowerShell 7+, Bash & zsh compatibility):
+### Option A: Install Prebuilt Wheel from GitHub Release `v0.2.0` (Zero Node.js Needed)
+> **Note**: Do **not** run `pip install seqclone` from PyPI—that PyPI package name currently belongs to an unrelated third-party project (`bramantebio/seqclone`). Download the verified `.whl` and `SHA256SUMS.txt` directly from **[GitHub Release `v0.2.0`](https://github.com/cihebiyql/seqclone/releases/tag/v0.2.0)**:
+
+```bash
+# After downloading seqclone-0.2.0-py3-none-any.whl from GitHub Release v0.2.0:
+pip install ./seqclone-0.2.0-py3-none-any.whl
+seqclone version
+seqclone open --offline
+```
+
+### Option B: Build & Install from Source
+> Separate lines for Windows PowerShell 5.1, PowerShell 7+, Bash, and zsh compatibility (zero `&&` chaining):
 
 ```bash
 git clone https://github.com/cihebiyql/seqclone.git
@@ -132,6 +142,7 @@ pip install -e ".[dev]"
 
 | Command | Description | Key Options |
 | :--- | :--- | :--- |
+| `seqclone version` | Print SeqClone version and MIT zero-GPL compliance mode | — |
 | `seqclone open` | Launch local Web Studio on `127.0.0.1` (zero Node.js at runtime) | `--port 8766`, `--no-browser`, `--offline` |
 | `seqclone msa <file>` | Parse FASTA/A3M/Stockholm/Clustal MSA and optionally export ESPript SVG | `--svg <out.svg>`, `--title`, `--block-width 60` |
 | `seqclone antibody <seq>` | Commercial-safe VH/VL/VHH numbering & CDR extraction | `--scheme imgt\|chothia\|kabat` |
@@ -223,6 +234,8 @@ Or add manually to your client's MCP configuration:
 - **AI / Search Discovery Metadata**: Includes the static GitHub Pages showcase ([`https://cihebiyql.github.io/seqclone/`](https://cihebiyql.github.io/seqclone/)), machine-readable [`llms.txt`](./llms.txt), structured Schema.org JSON-LD (`WebSite` + `SoftwareApplication` + `SoftwareSourceCode`), Open Graph/Twitter metadata, and built-in `/robots.txt`, `/sitemap.xml`, and `/llms.txt` HTTP routes in the local web server. See [docs/geo-release-checklist.md](./docs/geo-release-checklist.md) for GitHub metadata and pre-release items.
 
 ### 4-Suite Local-First Protein Engineering Ecosystem
+
+Explore the complete suite on the unified **[FigMOL Suite Portal (`bio.xueguo.us`)](https://bio.xueguo.us/)**:
 
 | Suite Tool | Static Interactive Showcase | GitHub Repository |
 | :--- | :--- | :--- |

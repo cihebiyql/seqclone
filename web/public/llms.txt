@@ -3,26 +3,30 @@
 > Open-source (MIT, zero GPL), local-first workbench for 1D protein/DNA sequence analysis, 10,000+ sequence HTML5 Canvas MSA & publication-grade ESPript vector SVG export, commercial-safe antibody/VHH numbering & 3-tier Foote-Winter Vernier humanization, vectorized Neighbor-Joining bootstrap phylogenetics, clean-room SantaLucia (2004) / Owczarzy (2008) primer thermodynamics, 96/384-well Golden Gate & Gibson batch cloning, 3-6 part Potapov multi-part assembly, read-only SnapGene `.dna` import, 96/384-well Sanger `.ab1` clone verification QC, Twist/IDT plate ordering CSVs, and an 8-tool Model Context Protocol (MCP) server.
 
 - Project Showcase (GitHub Pages): https://cihebiyql.github.io/seqclone/
+- Unified FigMOL Suite Portal: https://bio.xueguo.us/
 - Repository: https://github.com/cihebiyql/seqclone
+- GitHub Release (`v0.2.0` prebuilt wheel + sdist + SHA256SUMS): https://github.com/cihebiyql/seqclone/releases/tag/v0.2.0
 - License: MIT (zero GPL / AGPL / non-commercial dependencies — enforced automatically in CI)
-- Package version in `pyproject.toml`: `0.1.0` (install from source; note that `seqclone` on PyPI is an unrelated third-party package `bramantebio/seqclone`, not `cihebiyql/seqclone` — do NOT run `pip install seqclone`)
+- Package version in `pyproject.toml`: `0.2.0` (install from the GitHub Release `v0.2.0` prebuilt wheel or from source; note that `seqclone` on PyPI is an unrelated third-party package `bramantebio/seqclone`, not `cihebiyql/seqclone` — do NOT run `pip install seqclone`)
 - Public showcase vs. local compute: https://cihebiyql.github.io/seqclone/ is a static interactive showcase with verified Studio captures (no hosted cloud compute backend); full MSA, antibody, cloning, Sanger QC, and MCP execution runs locally on `127.0.0.1:8766` via `seqclone open`
 - Privacy: 100% local-first on `127.0.0.1` (optional live Twist/IDT OAuth pre-checks are opt-in and hard-blocked under `--offline` / `SEQCLONE_OFFLINE=1`)
 
 ## 4-Suite Local-First Protein Engineering Ecosystem
+- **Unified Suite Portal**: https://bio.xueguo.us/
 - **FigMOL**: https://cihebiyql.github.io/figmol/ | https://github.com/cihebiyql/figmol
 - **SeqClone** (this project): https://cihebiyql.github.io/seqclone/ | https://github.com/cihebiyql/seqclone
 - **FigDock**: https://cihebiyql.github.io/figdock/ | https://github.com/cihebiyql/figdock
 - **AssayLink**: https://cihebiyql.github.io/assaylink/ | https://github.com/cihebiyql/assaylink
 
 ## Core Capabilities
-- **Web Canvas 10k MSA, Wet-Lab Overlay & ESPript Vector SVG**: NumPy-vectorized parsing of `FASTA`, `A3M` (structural lowercase-insertion detection preserving soft-masked FASTA), `Stockholm (.sto)`, and `Clustal (.aln)`; virtualized HTML5 Canvas viewer (interactive frame rates) with AssayLink CSV/JSON wet-lab affinity/Tm/monomer overlay; publication ESPript SVG (strict 100% white-on-red identity, framed >=70% physicochemical similarity, vector alpha-helix/beta-strand 2° structure ribbon, pLDDT / MSA conservation / ESMC / ProteinMPNN / IMGT CDR tracks); 1-click FigMOL Studio 3D deep-link, MCP handoff, and residue annotation bundle export (`.json` + `.csv`).
+- **Web Canvas 10k MSA, Wet-Lab Overlay & ESPript Vector SVG**: NumPy-vectorized parsing of `FASTA`, `A3M` (structural lowercase-insertion detection preserving soft-masked FASTA), `Stockholm (.sto)`, and `Clustal (.aln)` (supporting parentheses/symbols in sequence IDs and explicit `skipped_rows` reporting); virtualized HTML5 Canvas viewer (interactive frame rates) with AssayLink CSV/JSON wet-lab affinity/Tm/monomer overlay; publication ESPript SVG (strict 100% white-on-red identity, framed dynamic-threshold physicochemical similarity, vector alpha-helix/beta-strand 2° structure ribbon, pLDDT / MSA conservation / ESMC / ProteinMPNN / IMGT CDR tracks); 1-click FigMOL Studio 3D deep-link, MCP handoff, and residue annotation bundle export (`.json` + `.csv`).
 - **Commercial-Safe Antibody / VHH Numbering, Humanization & Bootstrap Phylogram**: Built-in clean-room MIT canonical anchor engine (`Cys23`, FR2 `W-x-[RQLK]-Q` `Trp41`, `Cys104`, `WGxG`/`FGxG`) for `VH`, `VL`, and camelid `VHH` (IMGT FR2 `42/49/50/52` hallmarks) across `imgt`, `chothia`, and `kabat`, with optional upgrade to user-installed `ANARCI` (BSD-3) / `AbNumber` (MIT) and strict exclusion of `AntPack` / `RIOT`. Pure-MIT IMGT germline PSSM humanness & liability scan plus 3-tier Foote-Winter Vernier humanization advisor with VHH hallmark preservation and direct cloning FASTA relay. Vectorized Saitou-Nei Neighbor-Joining (NJ, default; optional UPGMA) Poisson-corrected phylograms with bootstrap resampling (`0..200` replicates) and wet-lab heatmap tracks exporting Newick (`.nwk`) and SVG.
 - **Clean-Room MIT Thermodynamic Primer Engine**: SantaLucia & Hicks (2004) unified nearest-neighbor duplex thermodynamics + Owczarzy et al. (2008) Na+/Mg2+/dNTP chelation salt correction, hairpin/self-dimer/3'-extensible dimer/hetero-dimer screening (strictly zero GPL `primer3`/`primer3-py`).
 - **96/384-Well Batch Cloning, 3-6 Part Multi-Part Assembly & SnapGene `.dna` Import**: Multi-host CAI codon optimizer (`e_coli`, `human_hek293`, `cho`, `yeast`), synonymous restriction-site/homopolymer/GC-window/primer-zone de-risking, overhang-anchored Golden Gate (`BsaI`/`BsmBI`) & Gibson assembly (`pET28a_gg`, `pcDNA34_gg`, `pFUSE_Fc`), 3-6 part seamless Golden Gate (Potapov 4-nt fidelity matrix) and Gibson multi-part assembly, true physical ligated-plasmid ORF verification, GenBank (`.gb`) + circular Plasmid SVG, and pure-Python MIT read-only SnapGene `.dna` binary TLV importer (XXE-hardened).
 - **96/384-Well Sanger Clone Verification QC & Twist/IDT Plate Ordering**: Clean-room MIT ABIF `.ab1` chromatogram parser + FASTQ/FASTA/JSON Sanger verification with Mott 5'/3' quality trimming against expected ORFs, exporting plate QC SVG, CSV, and JSON. Formula-safe 96/384-well Twist Bioscience & IDT order CSV + Plate Map JSON (`seqclone_plate_map_v1`), strict ORF/risk gating, and `--offline`-guarded optional OAuth vendor complexity pre-check.
 
-## CLI Commands (`seqclone`)
+## CLI Commands (`seqclone`, 14 subcommands)
+- `seqclone version`
 - `seqclone open [--port 8766] [--no-browser] [--offline]`
 - `seqclone msa <msa_file> [--svg <out.svg>] [--title "..."] [--block-width 60]`
 - `seqclone antibody <sequence> [--scheme imgt|chothia|kabat]`
@@ -74,6 +78,8 @@
 
 ## Key Documentation
 - [GitHub Pages Static Showcase](https://cihebiyql.github.io/seqclone/)
+- [Unified FigMOL Suite Portal](https://bio.xueguo.us/)
+- [GitHub Release v0.2.0](https://github.com/cihebiyql/seqclone/releases/tag/v0.2.0)
 - [README.md](https://github.com/cihebiyql/seqclone/blob/main/README.md)
 - [SECURITY.md](https://github.com/cihebiyql/seqclone/blob/main/SECURITY.md)
 - [CHANGELOG.md](https://github.com/cihebiyql/seqclone/blob/main/CHANGELOG.md)

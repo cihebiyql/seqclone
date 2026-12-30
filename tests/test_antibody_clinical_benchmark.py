@@ -347,3 +347,32 @@ def test_antibody_rejects_malformed_input_and_synthetic_motif_decoys():
     # Real non-antibody Ig-superfamily antigen (PD-L1 ectodomain, PDB 5GRJ) must NOT false-trigger
     pdl1 = "AFTVTVPKDLYVVEYGSNMTIECKFPVEKQLDLAALIVYWEMEDKNIIQFVHGEEDLKVQHSSYRQRARLLKDQLSLGNAALQITDVKLQDAGVYRCMISYGGADYKRITVKVNAPYNKINQRILVVDPVTSEHELTCQAEGYPKAEVIW"
     assert number_antibody_sequence(pdl1)["is_antibody"] is False
+
+
+def test_fr4_truncation_excludes_inapplicable_check_without_lowering_gate():
+    """FR4 truncation must exclude `fr4_strand_g` from the denominator (None) rather than awarding a free True pass."""
+    trast_vh = CLINICAL_PDB_BENCHMARK[1][2][:120]
+
+    # 1. Real truncated Trastuzumab VH: fr4_strand_g is None (excluded), max_score == 8, min_required == 7, passes cleanly
+    rt = number_antibody_sequence(trast_vh[:-8], scheme="imgt")
+    assert rt["is_antibody"] is True
+    assert rt["fr4_truncated"] is True
+    ig = rt["ig_validation"]
+    assert ig["checks"]["fr4_strand_g"] is None
+    assert ig["max_score"] == 8
+    assert ig["min_required"] == 7
+    assert "fr4_strand_g" not in ig["applicable_checks"]
+    assert ig["score"] >= 7
+
+    # 2. Marginal truncated sequence failing 2 real checks (fr2_hydrophobic + fr3_anchor_motif -> 6/8 applicable)
+    #    Previously passed via free fr4_strand_g=True (7/9); must now be REJECTED (6/8 < 7)!
+    marginal = list(trast_vh[:-8])
+    # Disrupt FR2 hydrophobic core (Trp41+9..12 -> pos 45..48 in 0-indexed) and FR3 RFTI anchor (pos 66..69)
+    marginal[44:48] = list("DDDD")
+    marginal[66:70] = list("AAAA")
+    r_marg = number_antibody_sequence("".join(marginal), scheme="imgt")
+    assert r_marg["is_antibody"] is False
+    assert r_marg["ig_validation"]["checks"]["fr4_strand_g"] is None
+    assert r_marg["ig_validation"]["max_score"] == 8
+    assert r_marg["ig_validation"]["min_required"] == 7
+    assert r_marg["ig_validation"]["score"] == 6

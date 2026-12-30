@@ -398,6 +398,35 @@ def test_gate3_cli_order_plate_command(tmp_path: Path):
     assert (out_dir / "cli_plate_twist.csv").exists()
     assert (out_dir / "cli_plate_plate_map.json").exists()
 
+    # Verify `seqclone version` CLI subcommand and `seqclone-mcp --help` / `--version` exit cleanly without stdio hang
+    from seqclone import __version__
+
+    res_ver = runner.invoke(cli_app, ["version"])
+    assert res_ver.exit_code == 0, res_ver.output
+    assert f"seqclone {__version__}" in res_ver.output
+
+    import subprocess
+
+    p_help = subprocess.run(
+        [sys.executable, "-m", "seqclone.mcp_server", "--help"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert p_help.returncode == 0, p_help.stderr
+    assert "seqclone-mcp" in p_help.stdout
+
+    p_ver = subprocess.run(
+        [sys.executable, "-m", "seqclone.mcp_server", "--version"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert p_ver.returncode == 0, p_ver.stderr
+    assert f"seqclone-mcp {__version__}" in p_ver.stdout
+
 
 def test_gate3_mcp_stdio_tools_end_to_end(tmp_path: Path):
     async def _run():

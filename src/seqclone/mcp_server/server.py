@@ -437,6 +437,16 @@ def install_mcp_config(client: str = "workbuddy", config_path_override: Path | N
 
 
 def main() -> None:
+    import argparse
+
+    from seqclone._version import __version__
+
+    parser = argparse.ArgumentParser(
+        prog="seqclone-mcp",
+        description="SeqClone 8-tool local-first 1D sequence, antibody & batch cloning MCP stdio server (MIT, zero GPL).",
+    )
+    parser.add_argument("--version", action="version", version=f"seqclone-mcp {__version__}")
+    parser.parse_args()
     mcp = build_mcp_server()
     mcp.run(transport="stdio")
 

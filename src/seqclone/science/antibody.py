@@ -352,7 +352,7 @@ def _ig_fold_validation_score(
     max_aa_frac = max(counts.values()) / float(v_len)
     shannon_bits = -sum((c / v_len) * math.log2(c / v_len) for c in counts.values())
 
-    checks: dict[str, bool] = {}
+    checks: dict[str, bool | None] = {}
     checks["aa_diversity"] = distinct_aa >= 13 and max_aa_frac <= 0.24 and shannon_bits >= 3.25
     checks["spacing_valid"] = (11 <= (trp41 - cys23) <= 24) and (42 <= (cys104 - trp41) <= 75) and (4 <= (j_pos - cys104) <= 70)
 
@@ -386,14 +386,20 @@ def _ig_fold_validation_score(
     fr3_core = seq[max(trp41 + 14, cys104 - 22) : max(trp41 + 14, cys104 - 8)]
     checks["fr3_hydrophobic_core"] = sum(fr3_core.count(x) for x in ("L", "I", "V", "M", "F", "S", "T")) >= 4
 
-    # FR4 beta-strand G (`TxV` / `TxL` / `TxI` / `TKxE`) when not truncated
+    # FR4 beta-strand G (`TxV` / `TxL` / `TxI` / `TKxE`) — excluded from denominator when FR4 is truncated
+    # so missing FR4 evidence NEVER awards a free pass or lowers the required validation threshold.
     fr4_seg = seq[j_pos:fr4_end]
-    checks["fr4_strand_g"] = True if fr4_truncated else bool(re.search(r"T[A-Z][VLIKM]|K[VLI][ED][IL]", fr4_seg))
+    checks["fr4_strand_g"] = None if fr4_truncated else bool(re.search(r"T[A-Z][VLIKM]|K[VLI][ED][IL]", fr4_seg))
 
-    passed = sum(1 for v in checks.values() if v)
+    applicable_checks = {k: v for k, v in checks.items() if v is not None}
+    passed = sum(1 for v in applicable_checks.values() if v)
+    max_applicable = len(applicable_checks)
+    min_required = math.ceil(7 * max_applicable / len(checks))
     return passed, {
         "score": passed,
-        "max_score": len(checks),
+        "max_score": max_applicable,
+        "min_required": min_required,
+        "applicable_checks": list(applicable_checks.keys()),
         "distinct_aa": distinct_aa,
         "shannon_bits": round(shannon_bits, 2),
         "max_aa_fraction": round(max_aa_frac, 3),
@@ -837,7 +843,7 @@ def number_antibody_sequence(
         fr4_end=fr4_end,
         fr4_truncated=fr4_truncated,
     )
-    if not ig_diag["checks"]["aa_diversity"] or not ig_diag["checks"]["spacing_valid"] or ig_score < 7:
+    if not ig_diag["checks"]["aa_diversity"] or not ig_diag["checks"]["spacing_valid"] or ig_score < ig_diag["min_required"]:
         return {
             "is_antibody": False,
             "chain_type": "non_antibody",

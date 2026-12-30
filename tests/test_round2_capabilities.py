@@ -277,7 +277,7 @@ def test_wetlab_overlay_csv_assaylink_json_and_phylo_heatmap():
     assert r_tree.json()["wetlab_matched_taxa"] == 6
 
 
-def test_codex_round2_p1_and_p2_regressions():
+def test_round2_p1_and_p2_regressions():
     """Verify R2-01, R2-02, R2-03, R2-04, R2-06, and R2-07 are completely closed."""
     # R2-01: degenerate homopolymer CDR1 on human germline framework rejected + honest gate_scope
     trast_vh = (

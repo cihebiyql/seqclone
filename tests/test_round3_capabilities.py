@@ -247,7 +247,7 @@ def test_seqclone_to_figmol_annotation_bundle_contract_and_cli(tmp_path: Path):
     assert r_api.json()["schema"] == "seqclone.figmol_annotation_bundle.v1"
 
 
-def test_codex_round3_p1_regressions(monkeypatch: pytest.MonkeyPatch):
+def test_round3_p1_regressions(monkeypatch: pytest.MonkeyPatch):
     """Verify HUM-01 (external backend schema), FIG-01 (coordinate alignment/mismatch), and PHY-01 (<4 taxa bootstrap)."""
     from seqclone.science import antibody as ab_mod
     from seqclone.science import humanization as hum_mod

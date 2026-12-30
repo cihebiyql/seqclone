@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "seqclone"
-version = "0.1.0"
+version = "0.2.0"
 description = "Open-source local-first 1D sequence, publication ESPript MSA, compliant antibody numbering, and 96/384-well AI-first batch cloning & dry-to-wet ordering workbench (MIT, zero GPL)"
 readme = "README.md"
 license = "MIT"
@@ -90,6 +90,7 @@ include = [
     "web/package-lock.json",
     "web/tsconfig.json",
     "web/vite.config.ts",
+    "docs/assets/**",
     "packaging/**",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",

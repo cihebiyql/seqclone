@@ -1,4 +1,4 @@
-"""96-well high-throughput cloning stress test + Codex adversarial P0/P1 regression gates."""
+"""96-well high-throughput cloning stress test + adversarial P0/P1 regression gates."""
 
 from __future__ import annotations
 
